@@ -1,40 +1,83 @@
 const express = require('express');
-const { getDb } = require('../db');
+const {
+  User,
+  Course,
+  CourseEnrollment,
+  TestSeries,
+  Question,
+  Attempt,
+  AttemptAnswer,
+  getNextId,
+  stripMongo,
+} = require('../models');
 const { authenticate, requireRole } = require('../utils/auth');
+const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
 
-router.get('/', authenticate, (req, res) => {
-  const db = getDb();
+router.get('/', authenticate, asyncHandler(async (req, res) => {
   if (req.user.role === 'admin') {
-    const courses = db
-      .prepare(`
-        SELECT c.*,
-               (SELECT COUNT(*) FROM test_series t WHERE t.course_id = c.id) AS test_count,
-               (SELECT COUNT(*) FROM course_enrollments e WHERE e.course_id = c.id) AS enrolled_count
-        FROM courses c
-        ORDER BY c.id DESC
-      `)
-      .all();
+    const rawCourses = await Course.find().sort({ id: -1 }).lean();
+    const courseIds = rawCourses.map((c) => c.id);
+
+    const [testCounts, enrollCounts] = await Promise.all([
+      TestSeries.aggregate([
+        { $match: { course_id: { $in: courseIds } } },
+        { $group: { _id: '$course_id', count: { $sum: 1 } } },
+      ]),
+      CourseEnrollment.aggregate([
+        { $match: { course_id: { $in: courseIds } } },
+        { $group: { _id: '$course_id', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const testCountMap = new Map(testCounts.map((r) => [r._id, r.count]));
+    const enrollCountMap = new Map(enrollCounts.map((r) => [r._id, r.count]));
+
+    const courses = rawCourses.map((c) => ({
+      ...stripMongo(c),
+      test_count: testCountMap.get(c.id) || 0,
+      enrolled_count: enrollCountMap.get(c.id) || 0,
+    }));
     return res.json({ courses });
   }
 
-  const courses = db
-    .prepare(`
-      SELECT c.*,
-             (SELECT COUNT(*) FROM test_series t WHERE t.course_id = c.id AND t.is_published = 1) AS test_count,
-             CASE WHEN e.id IS NOT NULL THEN 1 ELSE 0 END AS is_enrolled,
-             e.enrolled_at
-      FROM courses c
-      LEFT JOIN course_enrollments e ON e.course_id = c.id AND e.student_id = ?
-      WHERE c.is_published = 1 AND (c.is_self_enroll = 1 OR e.id IS NOT NULL)
-      ORDER BY is_enrolled DESC, c.id DESC
-    `)
-    .all(req.user.id);
-  return res.json({ courses });
-});
+  const studentId = Number(req.user.id);
+  const myEnrollments = await CourseEnrollment.find({ student_id: studentId }).lean();
+  const enrolledMap = new Map(myEnrollments.map((e) => [e.course_id, e]));
+  const enrolledCourseIds = Array.from(enrolledMap.keys());
 
-router.post('/', authenticate, requireRole('admin'), (req, res) => {
+  const rawCourses = await Course.find({
+    is_published: 1,
+    $or: [{ is_self_enroll: 1 }, { id: { $in: enrolledCourseIds } }],
+  }).lean();
+
+  const courseIds = rawCourses.map((c) => c.id);
+  const pubTestCounts = await TestSeries.aggregate([
+    { $match: { course_id: { $in: courseIds }, is_published: 1 } },
+    { $group: { _id: '$course_id', count: { $sum: 1 } } },
+  ]);
+  const testCountMap = new Map(pubTestCounts.map((r) => [r._id, r.count]));
+
+  const courses = rawCourses
+    .map((c) => {
+      const enr = enrolledMap.get(c.id);
+      return {
+        ...stripMongo(c),
+        test_count: testCountMap.get(c.id) || 0,
+        is_enrolled: enr ? 1 : 0,
+        enrolled_at: enr ? enr.enrolled_at : null,
+      };
+    })
+    .sort((a, b) => {
+      if (b.is_enrolled !== a.is_enrolled) return b.is_enrolled - a.is_enrolled;
+      return b.id - a.id;
+    });
+
+  return res.json({ courses });
+}));
+
+router.post('/', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const {
     title,
     description = '',
@@ -48,31 +91,25 @@ router.post('/', authenticate, requireRole('admin'), (req, res) => {
     return res.status(400).json({ error: 'Course title is required' });
   }
 
-  const db = getDb();
   const nowIso = new Date().toISOString();
-  const result = db
-    .prepare(
-      `INSERT INTO courses (title, description, category, is_self_enroll, is_published, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      cleanTitle,
-      String(description || '').trim(),
-      String(category || 'General').trim() || 'General',
-      is_self_enroll ? 1 : 0,
-      is_published ? 1 : 0,
-      req.user.id,
-      nowIso
-    );
+  const courseId = await getNextId('courses');
+  const created = await Course.create({
+    id: courseId,
+    title: cleanTitle,
+    description: String(description || '').trim(),
+    category: String(category || 'General').trim() || 'General',
+    is_self_enroll: is_self_enroll ? 1 : 0,
+    is_published: is_published ? 1 : 0,
+    created_by: Number(req.user.id),
+    created_at: nowIso,
+  });
 
-  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(result.lastInsertRowid);
-  return res.status(201).json({ course });
-});
+  return res.status(201).json({ course: stripMongo(created.toObject()) });
+}));
 
-router.put('/:id', authenticate, requireRole('admin'), (req, res) => {
+router.put('/:id', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.id);
-  const db = getDb();
-  const existing = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  const existing = await Course.findOne({ id: courseId }).lean();
   if (!existing) {
     return res.status(404).json({ error: 'Course not found' });
   }
@@ -90,47 +127,61 @@ router.put('/:id', authenticate, requireRole('admin'), (req, res) => {
     return res.status(400).json({ error: 'Course title is required' });
   }
 
-  db.prepare(
-    `UPDATE courses
-     SET title = ?, description = ?, category = ?, is_self_enroll = ?, is_published = ?
-     WHERE id = ?`
-  ).run(
-    cleanTitle,
-    String(description || '').trim(),
-    String(category || 'General').trim() || 'General',
-    is_self_enroll ? 1 : 0,
-    is_published ? 1 : 0,
-    courseId
-  );
+  const updated = await Course.findOneAndUpdate(
+    { id: courseId },
+    {
+      $set: {
+        title: cleanTitle,
+        description: String(description || '').trim(),
+        category: String(category || 'General').trim() || 'General',
+        is_self_enroll: is_self_enroll ? 1 : 0,
+        is_published: is_published ? 1 : 0,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
 
-  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
-  return res.json({ course });
-});
+  return res.json({ course: stripMongo(updated) });
+}));
 
-router.delete('/:id', authenticate, requireRole('admin'), (req, res) => {
+router.delete('/:id', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.id);
-  const db = getDb();
-  const info = db.prepare('DELETE FROM courses WHERE id = ?').run(courseId);
-  if (info.changes === 0) {
+  const delRes = await Course.deleteOne({ id: courseId });
+  if (delRes.deletedCount === 0) {
     return res.status(404).json({ error: 'Course not found' });
   }
+
+  // Cascade delete enrollments, tests, questions, attempts, and attempt answers
+  await CourseEnrollment.deleteMany({ course_id: courseId });
+  const tests = await TestSeries.find({ course_id: courseId }).select('id').lean();
+  const testIds = tests.map((t) => t.id);
+  if (testIds.length > 0) {
+    const attempts = await Attempt.find({ test_id: { $in: testIds } }).select('id').lean();
+    const attemptIds = attempts.map((a) => a.id);
+    if (attemptIds.length > 0) {
+      await AttemptAnswer.deleteMany({ attempt_id: { $in: attemptIds } });
+    }
+    await Attempt.deleteMany({ test_id: { $in: testIds } });
+    await Question.deleteMany({ test_id: { $in: testIds } });
+    await TestSeries.deleteMany({ course_id: courseId });
+  }
+
   return res.json({ deleted: true });
-});
+}));
 
 // Student self-enrollment
-router.post('/:id/enroll', authenticate, requireRole('student'), (req, res) => {
+router.post('/:id/enroll', authenticate, requireRole('student'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.id);
-  const db = getDb();
-  const course = db.prepare('SELECT * FROM courses WHERE id = ? AND is_published = 1').get(courseId);
+  const studentId = Number(req.user.id);
+
+  const course = await Course.findOne({ id: courseId, is_published: 1 }).lean();
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
 
-  const existing = db
-    .prepare('SELECT * FROM course_enrollments WHERE course_id = ? AND student_id = ?')
-    .get(courseId, req.user.id);
+  const existing = await CourseEnrollment.findOne({ course_id: courseId, student_id: studentId }).lean();
   if (existing) {
-    return res.json({ enrolled: true, enrollment: existing });
+    return res.json({ enrolled: true, enrollment: stripMongo(existing) });
   }
 
   if (!course.is_self_enroll) {
@@ -138,92 +189,104 @@ router.post('/:id/enroll', authenticate, requireRole('student'), (req, res) => {
   }
 
   const nowIso = new Date().toISOString();
-  const info = db
-    .prepare(
-      `INSERT INTO course_enrollments (course_id, student_id, assigned_by, enrolled_at)
-       VALUES (?, ?, NULL, ?)`
-    )
-    .run(courseId, req.user.id, nowIso);
+  const enrId = await getNextId('course_enrollments');
+  const created = await CourseEnrollment.create({
+    id: enrId,
+    course_id: courseId,
+    student_id: studentId,
+    assigned_by: null,
+    enrolled_at: nowIso,
+  });
 
-  const enrollment = db.prepare('SELECT * FROM course_enrollments WHERE id = ?').get(info.lastInsertRowid);
-  return res.status(201).json({ enrolled: true, enrollment });
-});
+  return res.status(201).json({ enrolled: true, enrollment: stripMongo(created.toObject()) });
+}));
 
 // Admin enrollment management
-router.get('/:id/enrollments', authenticate, requireRole('admin'), (req, res) => {
+router.get('/:id/enrollments', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.id);
-  const db = getDb();
-  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  const course = await Course.findOne({ id: courseId }).lean();
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
 
-  const enrollments = db
-    .prepare(`
-      SELECT u.id AS student_id, u.name, u.email, u.phone, e.enrolled_at, e.assigned_by
-      FROM course_enrollments e
-      JOIN users u ON u.id = e.student_id
-      WHERE e.course_id = ?
-      ORDER BY e.enrolled_at DESC
-    `)
-    .all(courseId);
+  const rawEnrollments = await CourseEnrollment.find({ course_id: courseId })
+    .sort({ enrolled_at: -1 })
+    .lean();
+  const studentIds = rawEnrollments.map((e) => e.student_id);
+  const users = await User.find({ id: { $in: studentIds } }).lean();
+  const userMap = new Map(users.map((u) => [u.id, u]));
 
-  return res.json({ course, enrollments });
-});
+  const enrollments = rawEnrollments
+    .filter((e) => userMap.has(e.student_id))
+    .map((e) => {
+      const u = userMap.get(e.student_id);
+      return {
+        student_id: u.id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone,
+        enrolled_at: e.enrolled_at,
+        assigned_by: e.assigned_by,
+      };
+    });
 
-router.post('/:id/enrollments', authenticate, requireRole('admin'), (req, res) => {
+  return res.json({ course: stripMongo(course), enrollments });
+}));
+
+router.post('/:id/enrollments', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.id);
   const { studentId, email } = req.body || {};
-  const db = getDb();
 
-  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  const course = await Course.findOne({ id: courseId }).lean();
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
 
   let student = null;
   if (studentId) {
-    student = db.prepare("SELECT id, name, email FROM users WHERE id = ? AND role = 'student'").get(Number(studentId));
+    student = await User.findOne({ id: Number(studentId), role: 'student' }).select('id name email').lean();
   } else if (email) {
-    student = db
-      .prepare("SELECT id, name, email FROM users WHERE email = ? AND role = 'student'")
-      .get(String(email).trim().toLowerCase());
+    student = await User.findOne({
+      email: String(email).trim().toLowerCase(),
+      role: 'student',
+    })
+      .select('id name email')
+      .lean();
   }
 
   if (!student) {
     return res.status(404).json({ error: 'Student not found' });
   }
 
-  const existing = db
-    .prepare('SELECT * FROM course_enrollments WHERE course_id = ? AND student_id = ?')
-    .get(courseId, student.id);
+  const existing = await CourseEnrollment.findOne({ course_id: courseId, student_id: student.id }).lean();
   if (existing) {
-    return res.json({ enrollment: existing, student });
+    return res.json({ enrollment: stripMongo(existing), student: stripMongo(student) });
   }
 
   const nowIso = new Date().toISOString();
-  const info = db
-    .prepare(
-      `INSERT INTO course_enrollments (course_id, student_id, assigned_by, enrolled_at)
-       VALUES (?, ?, ?, ?)`
-    )
-    .run(courseId, student.id, req.user.id, nowIso);
+  const enrId = await getNextId('course_enrollments');
+  const created = await CourseEnrollment.create({
+    id: enrId,
+    course_id: courseId,
+    student_id: student.id,
+    assigned_by: Number(req.user.id),
+    enrolled_at: nowIso,
+  });
 
-  const enrollment = db.prepare('SELECT * FROM course_enrollments WHERE id = ?').get(info.lastInsertRowid);
-  return res.status(201).json({ enrollment, student });
-});
+  return res.status(201).json({
+    enrollment: stripMongo(created.toObject()),
+    student: stripMongo(student),
+  });
+}));
 
-router.delete('/:id/enrollments/:studentId', authenticate, requireRole('admin'), (req, res) => {
+router.delete('/:id/enrollments/:studentId', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.id);
   const studentId = Number(req.params.studentId);
-  const db = getDb();
-  const info = db
-    .prepare('DELETE FROM course_enrollments WHERE course_id = ? AND student_id = ?')
-    .run(courseId, studentId);
-  if (info.changes === 0) {
+  const delRes = await CourseEnrollment.deleteOne({ course_id: courseId, student_id: studentId });
+  if (delRes.deletedCount === 0) {
     return res.status(404).json({ error: 'Enrollment not found' });
   }
   return res.json({ deleted: true });
-});
+}));
 
 module.exports = router;

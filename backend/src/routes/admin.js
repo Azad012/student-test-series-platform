@@ -1,74 +1,144 @@
 const express = require('express');
-const { getDb } = require('../db');
+const {
+  User,
+  Course,
+  CourseEnrollment,
+  TestSeries,
+  Question,
+  Attempt,
+  stripMongo,
+} = require('../models');
 const { authenticate, requireRole } = require('../utils/auth');
+const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
 
 router.use(authenticate, requireRole('admin'));
 
-router.get('/overview', (req, res) => {
-  const db = getDb();
-  const counts = {
-    students: db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'student'").get().c,
-    courses: db.prepare('SELECT COUNT(*) AS c FROM courses').get().c,
-    tests: db.prepare('SELECT COUNT(*) AS c FROM test_series').get().c,
-    questions: db.prepare('SELECT COUNT(*) AS c FROM questions').get().c,
-    submittedAttempts: db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE status != 'in_progress'").get().c,
-  };
+router.get('/overview', asyncHandler(async (req, res) => {
+  const [students, courses, tests, questions, submittedAttempts, rawRecent] = await Promise.all([
+    User.countDocuments({ role: 'student' }),
+    Course.countDocuments(),
+    TestSeries.countDocuments(),
+    Question.countDocuments(),
+    Attempt.countDocuments({ status: { $ne: 'in_progress' } }),
+    Attempt.find({ status: { $ne: 'in_progress' } })
+      .sort({ submitted_at: -1, id: -1 })
+      .limit(15)
+      .lean(),
+  ]);
 
-  const recentAttempts = db
-    .prepare(`
-      SELECT a.id, a.score, a.max_score, a.accuracy, a.correct_count, a.wrong_count, a.submitted_at, a.status,
-             u.name AS student_name, u.email AS student_email,
-             t.title AS test_title, c.title AS course_title
-      FROM attempts a
-      JOIN users u ON u.id = a.student_id
-      JOIN test_series t ON t.id = a.test_id
-      JOIN courses c ON c.id = t.course_id
-      WHERE a.status != 'in_progress'
-      ORDER BY a.submitted_at DESC, a.id DESC
-      LIMIT 15
-    `)
-    .all();
+  const studentIds = [...new Set(rawRecent.map((a) => a.student_id))];
+  const testIds = [...new Set(rawRecent.map((a) => a.test_id))];
 
-  return res.json({ counts, recentAttempts });
-});
+  const [usersList, testsList] = await Promise.all([
+    User.find({ id: { $in: studentIds } }).lean(),
+    TestSeries.find({ id: { $in: testIds } }).lean(),
+  ]);
 
-router.get('/students', (req, res) => {
-  const db = getDb();
-  const students = db
-    .prepare(`
-      SELECT u.id, u.name, u.email, u.phone, u.created_at,
-             (SELECT COUNT(*) FROM course_enrollments e WHERE e.student_id = u.id) AS enrolled_courses,
-             (SELECT COUNT(*) FROM attempts a WHERE a.student_id = u.id AND a.status != 'in_progress') AS tests_taken
-      FROM users u
-      WHERE u.role = 'student'
-      ORDER BY u.id DESC
-    `)
-    .all();
+  const userMap = new Map(usersList.map((u) => [u.id, u]));
+  const testMap = new Map(testsList.map((t) => [t.id, t]));
+  const courseIds = [...new Set(testsList.map((t) => t.course_id))];
+  const coursesList = await Course.find({ id: { $in: courseIds } }).lean();
+  const courseMap = new Map(coursesList.map((c) => [c.id, c]));
+
+  const recentAttempts = rawRecent
+    .map((a) => {
+      const u = userMap.get(a.student_id);
+      const t = testMap.get(a.test_id);
+      const c = t ? courseMap.get(t.course_id) : null;
+      if (!u || !t || !c) return null;
+      return {
+        id: a.id,
+        score: a.score,
+        max_score: a.max_score,
+        accuracy: a.accuracy,
+        correct_count: a.correct_count,
+        wrong_count: a.wrong_count,
+        submitted_at: a.submitted_at,
+        status: a.status,
+        student_name: u.name,
+        student_email: u.email,
+        test_title: t.title,
+        course_title: c.title,
+      };
+    })
+    .filter(Boolean);
+
+  return res.json({
+    counts: {
+      students,
+      courses,
+      tests,
+      questions,
+      submittedAttempts,
+    },
+    recentAttempts,
+  });
+}));
+
+router.get('/students', asyncHandler(async (req, res) => {
+  const rawStudents = await User.find({ role: 'student' }).sort({ id: -1 }).lean();
+  const studentIds = rawStudents.map((s) => s.id);
+
+  const [enrCounts, attCounts] = await Promise.all([
+    CourseEnrollment.aggregate([
+      { $match: { student_id: { $in: studentIds } } },
+      { $group: { _id: '$student_id', count: { $sum: 1 } } },
+    ]),
+    Attempt.aggregate([
+      { $match: { student_id: { $in: studentIds }, status: { $ne: 'in_progress' } } },
+      { $group: { _id: '$student_id', count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const enrMap = new Map(enrCounts.map((r) => [r._id, r.count]));
+  const attMap = new Map(attCounts.map((r) => [r._id, r.count]));
+
+  const students = rawStudents.map((u) => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    phone: u.phone,
+    created_at: u.created_at,
+    enrolled_courses: enrMap.get(u.id) || 0,
+    tests_taken: attMap.get(u.id) || 0,
+  }));
 
   return res.json({ students });
-});
+}));
 
-router.get('/tests/:testId/attempts', (req, res) => {
+router.get('/tests/:testId/attempts', asyncHandler(async (req, res) => {
   const testId = Number(req.params.testId);
-  const db = getDb();
-  const test = db.prepare('SELECT * FROM test_series WHERE id = ?').get(testId);
+  const test = await TestSeries.findOne({ id: testId }).lean();
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  const attempts = db
-    .prepare(`
-      SELECT a.*, u.name AS student_name, u.email AS student_email
-      FROM attempts a
-      JOIN users u ON u.id = a.student_id
-      WHERE a.test_id = ? AND a.status != 'in_progress'
-      ORDER BY a.score DESC, a.time_taken_seconds ASC
-    `)
-    .all(testId);
+  const rawAttempts = await Attempt.find({
+    test_id: testId,
+    status: { $ne: 'in_progress' },
+  })
+    .sort({ score: -1, time_taken_seconds: 1 })
+    .lean();
 
-  return res.json({ test, attempts });
-});
+  const studentIds = [...new Set(rawAttempts.map((a) => a.student_id))];
+  const usersList = await User.find({ id: { $in: studentIds } }).lean();
+  const userMap = new Map(usersList.map((u) => [u.id, u]));
+
+  const attempts = rawAttempts
+    .map((a) => {
+      const u = userMap.get(a.student_id);
+      if (!u) return null;
+      return {
+        ...stripMongo(a),
+        student_name: u.name,
+        student_email: u.email,
+      };
+    })
+    .filter(Boolean);
+
+  return res.json({ test: stripMongo(test), attempts });
+}));
 
 module.exports = router;

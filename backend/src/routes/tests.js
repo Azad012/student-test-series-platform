@@ -1,101 +1,141 @@
 const express = require('express');
-const { getDb } = require('../db');
+const {
+  Course,
+  CourseEnrollment,
+  TestSeries,
+  Question,
+  Attempt,
+  AttemptAnswer,
+  getNextId,
+  getNextIds,
+  stripMongo,
+} = require('../models');
 const { authenticate, requireRole } = require('../utils/auth');
 const { normalizeQuestionRecord, parseBulkQuestions } = require('../utils/csv');
 const { finalizeAttempt, isAttemptExpired } = require('../utils/grading');
+const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
 
 // List tests in a course
-router.get('/course/:courseId', authenticate, (req, res) => {
+router.get('/course/:courseId', authenticate, asyncHandler(async (req, res) => {
   const courseId = Number(req.params.courseId);
-  const db = getDb();
-  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  const course = await Course.findOne({ id: courseId }).lean();
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
 
   if (req.user.role === 'admin') {
-    const tests = db
-      .prepare(`
-        SELECT t.*,
-               (SELECT COUNT(*) FROM questions q WHERE q.test_id = t.id) AS question_count,
-               (SELECT COUNT(*) FROM attempts a WHERE a.test_id = t.id AND a.status != 'in_progress') AS attempt_count
-        FROM test_series t
-        WHERE t.course_id = ?
-        ORDER BY t.id DESC
-      `)
-      .all(courseId);
-    return res.json({ course, tests });
+    const rawTests = await TestSeries.find({ course_id: courseId }).sort({ id: -1 }).lean();
+    const testIds = rawTests.map((t) => t.id);
+
+    const [qCounts, attCounts] = await Promise.all([
+      Question.aggregate([
+        { $match: { test_id: { $in: testIds } } },
+        { $group: { _id: '$test_id', count: { $sum: 1 } } },
+      ]),
+      Attempt.aggregate([
+        { $match: { test_id: { $in: testIds }, status: { $ne: 'in_progress' } } },
+        { $group: { _id: '$test_id', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const qCountMap = new Map(qCounts.map((r) => [r._id, r.count]));
+    const attCountMap = new Map(attCounts.map((r) => [r._id, r.count]));
+
+    const tests = rawTests.map((t) => ({
+      ...stripMongo(t),
+      question_count: qCountMap.get(t.id) || 0,
+      attempt_count: attCountMap.get(t.id) || 0,
+    }));
+
+    return res.json({ course: stripMongo(course), tests });
   }
 
-  const enrollment = db
-    .prepare('SELECT * FROM course_enrollments WHERE course_id = ? AND student_id = ?')
-    .get(courseId, req.user.id);
+  const studentId = Number(req.user.id);
+  const enrollment = await CourseEnrollment.findOne({
+    course_id: courseId,
+    student_id: studentId,
+  }).lean();
 
   if (!course.is_published || (!course.is_self_enroll && !enrollment)) {
     return res.status(403).json({ error: 'You do not have access to this course' });
   }
 
-  const tests = db
-    .prepare(`
-      SELECT t.*,
-             (SELECT COUNT(*) FROM questions q WHERE q.test_id = t.id) AS question_count
-      FROM test_series t
-      WHERE t.course_id = ? AND t.is_published = 1
-      ORDER BY t.id ASC
-    `)
-    .all(courseId);
+  const rawTests = await TestSeries.find({ course_id: courseId, is_published: 1 })
+    .sort({ id: 1 })
+    .lean();
+  const testIds = rawTests.map((t) => t.id);
 
   // Auto-finalize any expired in-progress attempts for this student
-  const openAttempts = db
-    .prepare("SELECT * FROM attempts WHERE student_id = ? AND status = 'in_progress'")
-    .all(req.user.id);
+  const openAttempts = await Attempt.find({ student_id: studentId, status: 'in_progress' }).lean();
   for (const att of openAttempts) {
     if (isAttemptExpired(att)) {
-      finalizeAttempt(db, att.id, 'auto_submitted');
+      await finalizeAttempt(att.id, 'auto_submitted');
     }
   }
 
-  const enrichedTests = tests.map((t) => {
-    const latestAttempt = db
-      .prepare(
-        `SELECT id, status, score, max_score, accuracy, correct_count, wrong_count, submitted_at, started_at, expires_at
-         FROM attempts
-         WHERE test_id = ? AND student_id = ?
-         ORDER BY id DESC
-         LIMIT 1`
-      )
-      .get(t.id, req.user.id);
+  const [qCounts, studentAttempts] = await Promise.all([
+    Question.aggregate([
+      { $match: { test_id: { $in: testIds } } },
+      { $group: { _id: '$test_id', count: { $sum: 1 } } },
+    ]),
+    Attempt.find({ test_id: { $in: testIds }, student_id: studentId })
+      .sort({ id: -1 })
+      .lean(),
+  ]);
 
-    const bestAttempt = db
-      .prepare(
-        `SELECT id, score, max_score, accuracy
-         FROM attempts
-         WHERE test_id = ? AND student_id = ? AND status != 'in_progress'
-         ORDER BY score DESC, id DESC
-         LIMIT 1`
-      )
-      .get(t.id, req.user.id);
+  const qCountMap = new Map(qCounts.map((r) => [r._id, r.count]));
+
+  const enrichedTests = rawTests.map((t) => {
+    const forTest = studentAttempts.filter((a) => a.test_id === t.id);
+    const latestRaw = forTest[0] || null;
+    const latestAttempt = latestRaw
+      ? {
+          id: latestRaw.id,
+          status: latestRaw.status,
+          score: latestRaw.score,
+          max_score: latestRaw.max_score,
+          accuracy: latestRaw.accuracy,
+          correct_count: latestRaw.correct_count,
+          wrong_count: latestRaw.wrong_count,
+          submitted_at: latestRaw.submitted_at,
+          started_at: latestRaw.started_at,
+          expires_at: latestRaw.expires_at,
+        }
+      : null;
+
+    const completed = forTest
+      .filter((a) => a.status !== 'in_progress')
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : b.id - a.id));
+    const bestRaw = completed[0] || null;
+    const bestAttempt = bestRaw
+      ? {
+          id: bestRaw.id,
+          score: bestRaw.score,
+          max_score: bestRaw.max_score,
+          accuracy: bestRaw.accuracy,
+        }
+      : null;
 
     return {
-      ...t,
-      latest_attempt: latestAttempt || null,
-      best_attempt: bestAttempt || null,
+      ...stripMongo(t),
+      question_count: qCountMap.get(t.id) || 0,
+      latest_attempt: latestAttempt,
+      best_attempt: bestAttempt,
     };
   });
 
   return res.json({
-    course: { ...course, is_enrolled: enrollment ? 1 : 0 },
+    course: { ...stripMongo(course), is_enrolled: enrollment ? 1 : 0 },
     tests: enrichedTests,
   });
-});
+}));
 
 // Create test under a course (admin)
-router.post('/course/:courseId', authenticate, requireRole('admin'), (req, res) => {
+router.post('/course/:courseId', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const courseId = Number(req.params.courseId);
-  const db = getDb();
-  const course = db.prepare('SELECT id FROM courses WHERE id = ?').get(courseId);
+  const course = await Course.findOne({ id: courseId }).select('id').lean();
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
@@ -129,32 +169,26 @@ router.post('/course/:courseId', authenticate, requireRole('admin'), (req, res) 
   }
 
   const nowIso = new Date().toISOString();
-  const info = db
-    .prepare(
-      `INSERT INTO test_series
-       (course_id, title, description, duration_minutes, marks_correct, negative_marks, is_published, allow_multiple_attempts, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      courseId,
-      cleanTitle,
-      String(description || '').trim(),
-      Math.round(duration),
-      marksCorrect,
-      negMarks,
-      is_published ? 1 : 0,
-      allow_multiple_attempts ? 1 : 0,
-      nowIso
-    );
+  const testId = await getNextId('test_series');
+  const created = await TestSeries.create({
+    id: testId,
+    course_id: courseId,
+    title: cleanTitle,
+    description: String(description || '').trim(),
+    duration_minutes: Math.round(duration),
+    marks_correct: marksCorrect,
+    negative_marks: negMarks,
+    is_published: is_published ? 1 : 0,
+    allow_multiple_attempts: allow_multiple_attempts ? 1 : 0,
+    created_at: nowIso,
+  });
 
-  const test = db.prepare('SELECT * FROM test_series WHERE id = ?').get(info.lastInsertRowid);
-  return res.status(201).json({ test });
-});
+  return res.status(201).json({ test: stripMongo(created.toObject()) });
+}));
 
-router.put('/:testId', authenticate, requireRole('admin'), (req, res) => {
+router.put('/:testId', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const testId = Number(req.params.testId);
-  const db = getDb();
-  const existing = db.prepare('SELECT * FROM test_series WHERE id = ?').get(testId);
+  const existing = await TestSeries.findOne({ id: testId }).lean();
   if (!existing) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -178,54 +212,63 @@ router.put('/:testId', authenticate, requireRole('admin'), (req, res) => {
     return res.status(400).json({ error: 'Invalid test settings' });
   }
 
-  db.prepare(
-    `UPDATE test_series
-     SET title = ?, description = ?, duration_minutes = ?, marks_correct = ?, negative_marks = ?, is_published = ?, allow_multiple_attempts = ?
-     WHERE id = ?`
-  ).run(
-    cleanTitle,
-    String(description || '').trim(),
-    Math.round(duration),
-    marksCorrect,
-    negMarks,
-    is_published ? 1 : 0,
-    allow_multiple_attempts ? 1 : 0,
-    testId
-  );
+  const updated = await TestSeries.findOneAndUpdate(
+    { id: testId },
+    {
+      $set: {
+        title: cleanTitle,
+        description: String(description || '').trim(),
+        duration_minutes: Math.round(duration),
+        marks_correct: marksCorrect,
+        negative_marks: negMarks,
+        is_published: is_published ? 1 : 0,
+        allow_multiple_attempts: allow_multiple_attempts ? 1 : 0,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
 
-  const test = db.prepare('SELECT * FROM test_series WHERE id = ?').get(testId);
-  return res.json({ test });
-});
+  return res.json({ test: stripMongo(updated) });
+}));
 
-router.delete('/:testId', authenticate, requireRole('admin'), (req, res) => {
+router.delete('/:testId', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const testId = Number(req.params.testId);
-  const db = getDb();
-  const info = db.prepare('DELETE FROM test_series WHERE id = ?').run(testId);
-  if (info.changes === 0) {
+  const delRes = await TestSeries.deleteOne({ id: testId });
+  if (delRes.deletedCount === 0) {
     return res.status(404).json({ error: 'Test not found' });
   }
+
+  const attempts = await Attempt.find({ test_id: testId }).select('id').lean();
+  const attemptIds = attempts.map((a) => a.id);
+  if (attemptIds.length > 0) {
+    await AttemptAnswer.deleteMany({ attempt_id: { $in: attemptIds } });
+  }
+  await Attempt.deleteMany({ test_id: testId });
+  await Question.deleteMany({ test_id: testId });
+
   return res.json({ deleted: true });
-});
+}));
 
 // Admin: list questions for a test
-router.get('/:testId/questions', authenticate, requireRole('admin'), (req, res) => {
+router.get('/:testId/questions', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const testId = Number(req.params.testId);
-  const db = getDb();
-  const test = db.prepare('SELECT * FROM test_series WHERE id = ?').get(testId);
+  const test = await TestSeries.findOne({ id: testId }).lean();
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
-  const questions = db
-    .prepare('SELECT * FROM questions WHERE test_id = ? ORDER BY order_index ASC, id ASC')
-    .all(testId);
-  return res.json({ test, questions });
-});
+  const rawQuestions = await Question.find({ test_id: testId })
+    .sort({ order_index: 1, id: 1 })
+    .lean();
+  return res.json({
+    test: stripMongo(test),
+    questions: rawQuestions.map(stripMongo),
+  });
+}));
 
 // Admin: add single question
-router.post('/:testId/questions', authenticate, requireRole('admin'), (req, res) => {
+router.post('/:testId/questions', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const testId = Number(req.params.testId);
-  const db = getDb();
-  const test = db.prepare('SELECT id FROM test_series WHERE id = ?').get(testId);
+  const test = await TestSeries.findOne({ id: testId }).select('id').lean();
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -235,40 +278,32 @@ router.post('/:testId/questions', authenticate, requireRole('admin'), (req, res)
     return res.status(400).json({ error: normalized.error });
   }
 
-  const maxRow = db
-    .prepare('SELECT COALESCE(MAX(order_index), 0) AS max_idx FROM questions WHERE test_id = ?')
-    .get(testId);
-  const nextIndex = (maxRow?.max_idx || 0) + 1;
+  const maxRow = await Question.findOne({ test_id: testId }).sort({ order_index: -1 }).select('order_index').lean();
+  const nextIndex = (maxRow?.order_index || 0) + 1;
 
   const r = normalized.record;
-  const info = db
-    .prepare(
-      `INSERT INTO questions
-       (test_id, order_index, subject, question_text, option_a, option_b, option_c, option_d, correct_option, explanation)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      testId,
-      nextIndex,
-      r.subject,
-      r.question_text,
-      r.option_a,
-      r.option_b,
-      r.option_c,
-      r.option_d,
-      r.correct_option,
-      r.explanation
-    );
+  const qId = await getNextId('questions');
+  const created = await Question.create({
+    id: qId,
+    test_id: testId,
+    order_index: nextIndex,
+    subject: r.subject,
+    question_text: r.question_text,
+    option_a: r.option_a,
+    option_b: r.option_b,
+    option_c: r.option_c,
+    option_d: r.option_d,
+    correct_option: r.correct_option,
+    explanation: r.explanation,
+  });
 
-  const question = db.prepare('SELECT * FROM questions WHERE id = ?').get(info.lastInsertRowid);
-  return res.status(201).json({ question });
-});
+  return res.status(201).json({ question: stripMongo(created.toObject()) });
+}));
 
 // Admin: bulk import questions (CSV or JSON)
-router.post('/:testId/questions/import', authenticate, requireRole('admin'), (req, res) => {
+router.post('/:testId/questions/import', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const testId = Number(req.params.testId);
-  const db = getDb();
-  const test = db.prepare('SELECT id FROM test_series WHERE id = ?').get(testId);
+  const test = await TestSeries.findOne({ id: testId }).select('id').lean();
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -280,52 +315,37 @@ router.post('/:testId/questions/import', authenticate, requireRole('admin'), (re
     return res.status(400).json({ error: 'No valid questions found to import', errors });
   }
 
-  const maxRow = db
-    .prepare('SELECT COALESCE(MAX(order_index), 0) AS max_idx FROM questions WHERE test_id = ?')
-    .get(testId);
-  let nextIndex = (maxRow?.max_idx || 0) + 1;
+  const maxRow = await Question.findOne({ test_id: testId }).sort({ order_index: -1 }).select('order_index').lean();
+  let nextIndex = (maxRow?.order_index || 0) + 1;
 
-  const insertStmt = db.prepare(
-    `INSERT INTO questions
-     (test_id, order_index, subject, question_text, option_a, option_b, option_c, option_d, correct_option, explanation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
+  const ids = await getNextIds('questions', valid.length);
+  const docs = valid.map((r, i) => ({
+    id: ids[i],
+    test_id: testId,
+    order_index: nextIndex + i,
+    subject: r.subject,
+    question_text: r.question_text,
+    option_a: r.option_a,
+    option_b: r.option_b,
+    option_c: r.option_c,
+    option_d: r.option_d,
+    correct_option: r.correct_option,
+    explanation: r.explanation,
+  }));
 
-  db.exec('BEGIN');
-  try {
-    for (const r of valid) {
-      insertStmt.run(
-        testId,
-        nextIndex,
-        r.subject,
-        r.question_text,
-        r.option_a,
-        r.option_b,
-        r.option_c,
-        r.option_d,
-        r.correct_option,
-        r.explanation
-      );
-      nextIndex += 1;
-    }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  await Question.insertMany(docs);
 
   return res.status(201).json({
     importedCount: valid.length,
     errorCount: errors.length,
     errors,
   });
-});
+}));
 
 // Admin: update or delete a specific question
-router.put('/questions/:questionId', authenticate, requireRole('admin'), (req, res) => {
+router.put('/questions/:questionId', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const questionId = Number(req.params.questionId);
-  const db = getDb();
-  const existing = db.prepare('SELECT * FROM questions WHERE id = ?').get(questionId);
+  const existing = await Question.findOne({ id: questionId }).lean();
   if (!existing) {
     return res.status(404).json({ error: 'Question not found' });
   }
@@ -347,34 +367,34 @@ router.put('/questions/:questionId', authenticate, requireRole('admin'), (req, r
   }
 
   const r = normalized.record;
-  db.prepare(
-    `UPDATE questions
-     SET subject = ?, question_text = ?, option_a = ?, option_b = ?, option_c = ?, option_d = ?, correct_option = ?, explanation = ?
-     WHERE id = ?`
-  ).run(
-    r.subject,
-    r.question_text,
-    r.option_a,
-    r.option_b,
-    r.option_c,
-    r.option_d,
-    r.correct_option,
-    r.explanation,
-    questionId
-  );
+  const updated = await Question.findOneAndUpdate(
+    { id: questionId },
+    {
+      $set: {
+        subject: r.subject,
+        question_text: r.question_text,
+        option_a: r.option_a,
+        option_b: r.option_b,
+        option_c: r.option_c,
+        option_d: r.option_d,
+        correct_option: r.correct_option,
+        explanation: r.explanation,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
 
-  const question = db.prepare('SELECT * FROM questions WHERE id = ?').get(questionId);
-  return res.json({ question });
-});
+  return res.json({ question: stripMongo(updated) });
+}));
 
-router.delete('/questions/:questionId', authenticate, requireRole('admin'), (req, res) => {
+router.delete('/questions/:questionId', authenticate, requireRole('admin'), asyncHandler(async (req, res) => {
   const questionId = Number(req.params.questionId);
-  const db = getDb();
-  const info = db.prepare('DELETE FROM questions WHERE id = ?').run(questionId);
-  if (info.changes === 0) {
+  const delRes = await Question.deleteOne({ id: questionId });
+  if (delRes.deletedCount === 0) {
     return res.status(404).json({ error: 'Question not found' });
   }
+  await AttemptAnswer.deleteMany({ question_id: questionId });
   return res.json({ deleted: true });
-});
+}));
 
 module.exports = router;

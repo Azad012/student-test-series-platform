@@ -1,10 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { createDatabase, setDb } = require('../src/db');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const { connectDb, disconnectDb } = require('../src/db');
 const { createApp } = require('../src/app');
 const { ensureSeedData } = require('../src/seed');
 
+let mongod;
 let server;
 let baseUrl;
 
@@ -35,9 +37,9 @@ function request(method, path, body = null, token = null) {
 }
 
 test.before(async () => {
-  const db = createDatabase(':memory:');
-  setDb(db);
-  ensureSeedData(db);
+  mongod = await MongoMemoryServer.create();
+  await connectDb(mongod.getUri());
+  await ensureSeedData();
   const app = createApp();
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', () => {
@@ -51,6 +53,10 @@ test.before(async () => {
 test.after(async () => {
   if (server) {
     await new Promise((resolve) => server.close(resolve));
+  }
+  await disconnectDb();
+  if (mongod) {
+    await mongod.stop();
   }
 });
 

@@ -1,25 +1,26 @@
+const { TestSeries, Question, Attempt, AttemptAnswer, getNextId, stripMongo } = require('../models');
+
 /**
  * Grades an attempt against its test_series marking scheme and persists results.
  */
-function finalizeAttempt(db, attemptId, status = 'submitted') {
-  const attempt = db.prepare('SELECT * FROM attempts WHERE id = ?').get(attemptId);
+async function finalizeAttempt(attemptId, status = 'submitted') {
+  const numId = Number(attemptId);
+  const attempt = await Attempt.findOne({ id: numId }).lean();
   if (!attempt) return null;
 
   if (attempt.status !== 'in_progress') {
-    return attempt;
+    return stripMongo(attempt);
   }
 
-  const test = db.prepare('SELECT * FROM test_series WHERE id = ?').get(attempt.test_id);
-  const questions = db
-    .prepare('SELECT * FROM questions WHERE test_id = ? ORDER BY order_index ASC, id ASC')
-    .all(attempt.test_id);
-  const existingAnswers = db
-    .prepare('SELECT * FROM attempt_answers WHERE attempt_id = ?')
-    .all(attemptId);
+  const [test, questions, existingAnswers] = await Promise.all([
+    TestSeries.findOne({ id: attempt.test_id }).lean(),
+    Question.find({ test_id: attempt.test_id }).sort({ order_index: 1, id: 1 }).lean(),
+    AttemptAnswer.find({ attempt_id: numId }).lean(),
+  ]);
 
   const answerMap = new Map(existingAnswers.map((a) => [a.question_id, a]));
-  const marksCorrect = Number(test.marks_correct ?? 1);
-  const negativeMarks = Number(test.negative_marks ?? 0);
+  const marksCorrect = Number(test?.marks_correct ?? 1);
+  const negativeMarks = Number(test?.negative_marks ?? 0);
 
   let attemptedCount = 0;
   let correctCount = 0;
@@ -30,95 +31,97 @@ function finalizeAttempt(db, attemptId, status = 'submitted') {
   const maxScore = Number((totalQuestions * marksCorrect).toFixed(2));
   const nowIso = new Date().toISOString();
 
-  const upsertAnswer = db.prepare(`
-    INSERT INTO attempt_answers (attempt_id, question_id, selected_option, is_marked_for_review, is_visited, is_correct, marks_awarded, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(attempt_id, question_id) DO UPDATE SET
-      is_correct = excluded.is_correct,
-      marks_awarded = excluded.marks_awarded,
-      updated_at = excluded.updated_at
-  `);
+  const bulkOps = [];
+  for (const q of questions) {
+    const ans = answerMap.get(q.id);
+    const selected = ans?.selected_option || null;
+    let isCorrect = null;
+    let marksAwarded = 0;
 
-  db.exec('BEGIN');
-  try {
-    for (const q of questions) {
-      const ans = answerMap.get(q.id);
-      const selected = ans?.selected_option || null;
-      let isCorrect = null;
-      let marksAwarded = 0;
-
-      if (!selected) {
-        unattemptedCount += 1;
+    if (!selected) {
+      unattemptedCount += 1;
+    } else {
+      attemptedCount += 1;
+      if (selected === q.correct_option) {
+        isCorrect = 1;
+        correctCount += 1;
+        marksAwarded = marksCorrect;
+        score += marksCorrect;
       } else {
-        attemptedCount += 1;
-        if (selected === q.correct_option) {
-          isCorrect = 1;
-          correctCount += 1;
-          marksAwarded = marksCorrect;
-          score += marksCorrect;
-        } else {
-          isCorrect = 0;
-          wrongCount += 1;
-          marksAwarded = -negativeMarks;
-          score -= negativeMarks;
-        }
+        isCorrect = 0;
+        wrongCount += 1;
+        marksAwarded = -negativeMarks;
+        score -= negativeMarks;
       }
-
-      upsertAnswer.run(
-        attemptId,
-        q.id,
-        selected,
-        ans ? ans.is_marked_for_review : 0,
-        ans ? ans.is_visited : 0,
-        isCorrect,
-        Number(marksAwarded.toFixed(2)),
-        nowIso
-      );
     }
 
-    score = Number(score.toFixed(2));
-    const accuracy = attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(1)) : 0;
-
-    const startedMs = new Date(attempt.started_at).getTime();
-    const expiresMs = new Date(attempt.expires_at).getTime();
-    const endedMs = status === 'auto_submitted' ? Math.min(Date.now(), expiresMs) : Math.min(Date.now(), expiresMs);
-    const timeTakenSeconds = Math.max(0, Math.round((endedMs - startedMs) / 1000));
-
-    db.prepare(`
-      UPDATE attempts
-      SET status = ?,
-          submitted_at = ?,
-          total_questions = ?,
-          attempted_count = ?,
-          correct_count = ?,
-          wrong_count = ?,
-          unattempted_count = ?,
-          score = ?,
-          max_score = ?,
-          accuracy = ?,
-          time_taken_seconds = ?
-      WHERE id = ?
-    `).run(
-      status,
-      nowIso,
-      totalQuestions,
-      attemptedCount,
-      correctCount,
-      wrongCount,
-      unattemptedCount,
-      score,
-      maxScore,
-      accuracy,
-      timeTakenSeconds,
-      attemptId
-    );
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+    const roundedMarks = Number(marksAwarded.toFixed(2));
+    if (ans) {
+      bulkOps.push({
+        updateOne: {
+          filter: { attempt_id: numId, question_id: q.id },
+          update: {
+            $set: {
+              is_correct: isCorrect,
+              marks_awarded: roundedMarks,
+              updated_at: nowIso,
+            },
+          },
+        },
+      });
+    } else {
+      const nextAnsId = await getNextId('attempt_answers');
+      bulkOps.push({
+        insertOne: {
+          document: {
+            id: nextAnsId,
+            attempt_id: numId,
+            question_id: q.id,
+            selected_option: null,
+            is_marked_for_review: 0,
+            is_visited: 0,
+            is_correct: isCorrect,
+            marks_awarded: roundedMarks,
+            updated_at: nowIso,
+          },
+        },
+      });
+    }
   }
 
-  return db.prepare('SELECT * FROM attempts WHERE id = ?').get(attemptId);
+  if (bulkOps.length > 0) {
+    await AttemptAnswer.bulkWrite(bulkOps);
+  }
+
+  score = Number(score.toFixed(2));
+  const accuracy = attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(1)) : 0;
+
+  const startedMs = new Date(attempt.started_at).getTime();
+  const expiresMs = new Date(attempt.expires_at).getTime();
+  const endedMs = Math.min(Date.now(), expiresMs);
+  const timeTakenSeconds = Math.max(0, Math.round((endedMs - startedMs) / 1000));
+
+  const updated = await Attempt.findOneAndUpdate(
+    { id: numId },
+    {
+      $set: {
+        status,
+        submitted_at: nowIso,
+        total_questions: totalQuestions,
+        attempted_count: attemptedCount,
+        correct_count: correctCount,
+        wrong_count: wrongCount,
+        unattempted_count: unattemptedCount,
+        score,
+        max_score: maxScore,
+        accuracy,
+        time_taken_seconds: timeTakenSeconds,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
+
+  return stripMongo(updated);
 }
 
 function isAttemptExpired(attempt) {

@@ -1,34 +1,62 @@
 const express = require('express');
-const { getDb } = require('../db');
+const {
+  Course,
+  CourseEnrollment,
+  TestSeries,
+  Question,
+  Attempt,
+  AttemptAnswer,
+  stripMongo,
+} = require('../models');
 const { authenticate, requireRole } = require('../utils/auth');
 const { finalizeAttempt, isAttemptExpired } = require('../utils/grading');
+const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
 
-router.get('/dashboard', authenticate, requireRole('student'), (req, res) => {
-  const db = getDb();
+router.get('/dashboard', authenticate, requireRole('student'), asyncHandler(async (req, res) => {
+  const studentId = Number(req.user.id);
 
   // Auto-finalize any expired in-progress attempts before reporting analytics
-  const openAttempts = db
-    .prepare("SELECT * FROM attempts WHERE student_id = ? AND status = 'in_progress'")
-    .all(req.user.id);
+  const openAttempts = await Attempt.find({ student_id: studentId, status: 'in_progress' }).lean();
   for (const att of openAttempts) {
     if (isAttemptExpired(att)) {
-      finalizeAttempt(db, att.id, 'auto_submitted');
+      await finalizeAttempt(att.id, 'auto_submitted');
     }
   }
 
-  const attempts = db
-    .prepare(`
-      SELECT a.*, t.title AS test_title, t.duration_minutes, t.marks_correct, t.negative_marks,
-             c.id AS course_id, c.title AS course_title, c.category AS course_category
-      FROM attempts a
-      JOIN test_series t ON t.id = a.test_id
-      JOIN courses c ON c.id = t.course_id
-      WHERE a.student_id = ? AND a.status != 'in_progress'
-      ORDER BY a.submitted_at DESC, a.id DESC
-    `)
-    .all(req.user.id);
+  const rawAttempts = await Attempt.find({
+    student_id: studentId,
+    status: { $ne: 'in_progress' },
+  })
+    .sort({ submitted_at: -1, id: -1 })
+    .lean();
+
+  const testIds = [...new Set(rawAttempts.map((a) => a.test_id))];
+  const tests = await TestSeries.find({ id: { $in: testIds } }).lean();
+  const testMap = new Map(tests.map((t) => [t.id, t]));
+
+  const courseIds = [...new Set(tests.map((t) => t.course_id))];
+  const courses = await Course.find({ id: { $in: courseIds } }).lean();
+  const courseMap = new Map(courses.map((c) => [c.id, c]));
+
+  const attempts = rawAttempts
+    .map((a) => {
+      const t = testMap.get(a.test_id);
+      const c = t ? courseMap.get(t.course_id) : null;
+      if (!t || !c) return null;
+      return {
+        ...stripMongo(a),
+        test_title: t.title,
+        duration_minutes: t.duration_minutes,
+        marks_correct: t.marks_correct,
+        negative_marks: t.negative_marks,
+        course_id: c.id,
+        course_title: c.title,
+        course_category: c.category,
+      };
+    })
+    .filter(Boolean);
 
   const totalTestsTaken = attempts.length;
   let totalCorrect = 0;
@@ -52,38 +80,61 @@ router.get('/dashboard', authenticate, requireRole('student'), (req, res) => {
   const averageAccuracy = totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0;
 
   // Subject breakdown across all submitted attempts
-  const subjectRows = db
-    .prepare(`
-      SELECT q.subject,
-             COUNT(*) AS total_questions,
-             SUM(CASE WHEN aa.selected_option IS NOT NULL THEN 1 ELSE 0 END) AS attempted,
-             SUM(CASE WHEN aa.is_correct = 1 THEN 1 ELSE 0 END) AS correct,
-             SUM(CASE WHEN aa.is_correct = 0 THEN 1 ELSE 0 END) AS wrong,
-             SUM(COALESCE(aa.marks_awarded, 0)) AS marks_earned
-      FROM attempts a
-      JOIN questions q ON q.test_id = a.test_id
-      LEFT JOIN attempt_answers aa ON aa.attempt_id = a.id AND aa.question_id = q.id
-      WHERE a.student_id = ? AND a.status != 'in_progress'
-      GROUP BY q.subject
-      ORDER BY attempted DESC, q.subject ASC
-    `)
-    .all(req.user.id);
+  const attemptIds = attempts.map((a) => a.id);
+  const [allQuestions, allAnswers, enrolledCount] = await Promise.all([
+    Question.find({ test_id: { $in: testIds } }).lean(),
+    AttemptAnswer.find({ attempt_id: { $in: attemptIds } }).lean(),
+    CourseEnrollment.countDocuments({ student_id: studentId }),
+  ]);
 
-  const subjectBreakdown = subjectRows.map((r) => ({
-    subject: r.subject || 'General',
-    totalQuestions: r.total_questions,
-    attempted: r.attempted,
-    correct: r.correct,
-    wrong: r.wrong,
-    accuracy: r.attempted > 0 ? Number(((r.correct / r.attempted) * 100).toFixed(1)) : 0,
-    marksEarned: Number((r.marks_earned || 0).toFixed(2)),
-  }));
+  const questionsByTest = new Map();
+  for (const q of allQuestions) {
+    if (!questionsByTest.has(q.test_id)) questionsByTest.set(q.test_id, []);
+    questionsByTest.get(q.test_id).push(q);
+  }
+
+  const ansByAttAndQ = new Map(allAnswers.map((aa) => [`${aa.attempt_id}:${aa.question_id}`, aa]));
+  const subjectAgg = new Map();
+
+  for (const a of attempts) {
+    const qs = questionsByTest.get(a.test_id) || [];
+    for (const q of qs) {
+      const subj = q.subject || 'General';
+      if (!subjectAgg.has(subj)) {
+        subjectAgg.set(subj, {
+          subject: subj,
+          totalQuestions: 0,
+          attempted: 0,
+          correct: 0,
+          wrong: 0,
+          marksEarned: 0,
+        });
+      }
+      const entry = subjectAgg.get(subj);
+      entry.totalQuestions += 1;
+      const aa = ansByAttAndQ.get(`${a.id}:${q.id}`);
+      if (aa && aa.selected_option) {
+        entry.attempted += 1;
+        if (aa.is_correct === 1) entry.correct += 1;
+        else if (aa.is_correct === 0) entry.wrong += 1;
+      }
+      entry.marksEarned += Number(aa?.marks_awarded || 0);
+    }
+  }
+
+  const subjectBreakdown = Array.from(subjectAgg.values())
+    .map((r) => ({
+      ...r,
+      accuracy: r.attempted > 0 ? Number(((r.correct / r.attempted) * 100).toFixed(1)) : 0,
+      marksEarned: Number(r.marksEarned.toFixed(2)),
+    }))
+    .sort((a, b) => (b.attempted !== a.attempted ? b.attempted - a.attempted : a.subject.localeCompare(b.subject)));
 
   // Course breakdown
-  const courseMap = new Map();
+  const courseMapBreak = new Map();
   for (const a of attempts) {
-    if (!courseMap.has(a.course_id)) {
-      courseMap.set(a.course_id, {
+    if (!courseMapBreak.has(a.course_id)) {
+      courseMapBreak.set(a.course_id, {
         courseId: a.course_id,
         courseTitle: a.course_title,
         testsTaken: 0,
@@ -91,14 +142,14 @@ router.get('/dashboard', authenticate, requireRole('student'), (req, res) => {
         bestPct: 0,
       });
     }
-    const c = courseMap.get(a.course_id);
+    const c = courseMapBreak.get(a.course_id);
     const pct = a.max_score > 0 ? Math.max(0, (a.score / a.max_score) * 100) : 0;
     c.testsTaken += 1;
     c.sumPct += pct;
     if (pct > c.bestPct) c.bestPct = pct;
   }
 
-  const courseBreakdown = Array.from(courseMap.values()).map((c) => ({
+  const courseBreakdown = Array.from(courseMapBreak.values()).map((c) => ({
     courseId: c.courseId,
     courseTitle: c.courseTitle,
     testsTaken: c.testsTaken,
@@ -117,13 +168,9 @@ router.get('/dashboard', authenticate, requireRole('student'), (req, res) => {
       submittedAt: a.submitted_at,
     }));
 
-  const enrolledCountRow = db
-    .prepare('SELECT COUNT(*) AS count FROM course_enrollments WHERE student_id = ?')
-    .get(req.user.id);
-
   return res.json({
     summary: {
-      enrolledCourses: enrolledCountRow?.count || 0,
+      enrolledCourses: enrolledCount || 0,
       totalTestsTaken,
       averageScorePercent,
       averageAccuracy,
@@ -138,6 +185,6 @@ router.get('/dashboard', authenticate, requireRole('student'), (req, res) => {
     scoreTrend,
     recentAttempts: attempts,
   });
-});
+}));
 
 module.exports = router;
