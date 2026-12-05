@@ -1558,16 +1558,15 @@ html {
 
 
 /* ==========================================================================
-   Textbook / Book-Page Question Styling & KaTeX Math Typography
+   Textbook / KaTeX Math Typography on Original Dark Navy Exam Background
    ========================================================================== */
 .book-paper-card {
-  background: #FFFDF8;
-  color: #1E293B;
-  border-radius: 14px;
-  border: 1px solid #E5DFD3;
-  border-left: 5px solid #4F46E5;
-  padding: 24px 26px;
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  background: transparent;
+  color: #F8FAFC;
+  border-radius: 0;
+  border: none;
+  padding: 0;
+  box-shadow: none;
   margin-bottom: 6px;
 }
 
@@ -1575,35 +1574,33 @@ html {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-bottom: 12px;
-  margin-bottom: 18px;
-  border-bottom: 1.5px solid #E2E8F0;
+  padding-bottom: 10px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   gap: 10px;
   flex-wrap: wrap;
 }
 
 .book-q-num {
-  font-family: Georgia, 'Cambria', 'Times New Roman', serif;
-  font-size: 19px;
-  font-weight: 800;
-  color: #0F172A;
-  letter-spacing: -0.2px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .book-q-total {
   font-size: 13px;
   font-weight: 600;
-  color: #64748B;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .book-subject-tag {
-  background: #EEF2FF;
-  color: #3730A3;
-  border: 1px solid #C7D2FE;
+  background: rgba(255, 255, 255, 0.12);
+  color: #E2E8F0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   padding: 3px 10px;
   border-radius: 999px;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .book-q-text {
@@ -1611,40 +1608,39 @@ html {
   font-size: 18.5px;
   font-weight: 500;
   line-height: 1.85;
-  color: #0F172A;
+  color: #F8FAFC;
   margin-bottom: 22px;
 }
 
 .book-option-btn {
-  background: #FFFFFF;
-  border: 1.5px solid #CBD5E1;
-  color: #1E293B;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
   border-radius: 10px;
   padding: 13px 16px;
   gap: 12px;
   align-items: center;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .book-option-btn:hover {
-  background: #F8FAFC;
-  border-color: #94A3B8;
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.3);
 }
 
 .book-option-btn.selected {
-  background: #EEF2FF;
-  border-color: #4F46E5;
-  color: #1E1B4B;
-  box-shadow: 0 0 0 1.5px #4F46E5;
+  background: rgba(79, 70, 229, 0.38);
+  border-color: #818CF8;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 1px #818CF8;
 }
 
 .book-opt-key {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 1.5px solid #CBD5E1;
-  background: #F8FAFC;
-  color: #475569;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #CBD5E1;
   font-weight: 800;
   font-size: 13px;
   display: inline-flex;
@@ -1655,7 +1651,7 @@ html {
 
 .book-opt-key.selected {
   background: #4F46E5;
-  border-color: #4F46E5;
+  border-color: #818CF8;
   color: #FFFFFF;
 }
 
