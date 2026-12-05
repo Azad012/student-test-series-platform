@@ -10,6 +10,7 @@ import {
 import { COLORS, formatDurationClock } from '../theme';
 import { mobileApi } from '../api';
 import { translateQuestionToHindi, isNonTranslatableSubject } from '../translator';
+import { formatMathUnicode } from '../mathFormat';
 
 function formatQText(text) {
   if (!text) return '';
@@ -303,7 +304,7 @@ export default function ResultReviewScreen({ attemptId, onBack }) {
             </View>
 
             <Text style={styles.qText}>
-              {formatQText(q.question_text || q.text || q.question)}
+              {formatMathUnicode(formatQText(q.question_text || q.text || q.question))}
             </Text>
 
             <View style={styles.optionsWrap}>
@@ -330,7 +331,7 @@ export default function ResultReviewScreen({ attemptId, onBack }) {
                       <Text style={[styles.optKey, isThisCorrect && { color: COLORS.success }]}>
                         ({opt.key})
                       </Text>
-                      <Text style={styles.optText}>{opt.text}</Text>
+                      <Text style={styles.optText}>{formatMathUnicode(opt.text)}</Text>
                     </View>
                     {isThisCorrect && (
                       <Text style={[styles.optTag, { color: COLORS.success }]}>✓ Correct</Text>
@@ -346,7 +347,7 @@ export default function ResultReviewScreen({ attemptId, onBack }) {
             {q.explanation ? (
               <View style={styles.explanationBox}>
                 <Text style={styles.explanationTitle}>💡 Explanation</Text>
-                <Text style={styles.explanationText}>{q.explanation}</Text>
+                <Text style={styles.explanationText}>{formatMathUnicode(q.explanation)}</Text>
               </View>
             ) : null}
           </View>

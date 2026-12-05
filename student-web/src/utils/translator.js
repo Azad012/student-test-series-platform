@@ -20,6 +20,26 @@ export function isNonTranslatableSubject(subject) {
   );
 }
 
+// Mask LaTeX / math formulas so MyMemory doesn't corrupt math commands
+function maskMath(text) {
+  const placeholders = [];
+  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?!\s)(?:[^$\n]*?\S)?\$|\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\})/g;
+  const masked = text.replace(mathRe, (m) => {
+    const idx = placeholders.length;
+    placeholders.push(m);
+    return ` [[M${idx}]] `;
+  });
+  return { masked, placeholders };
+}
+
+function unmaskMath(text, placeholders) {
+  if (!placeholders.length) return text;
+  return text.replace(/\[\[\s*M(\d+)\s*\]\]/gi, (_, idxStr) => {
+    const item = placeholders[Number(idxStr)];
+    return item !== undefined ? item : _;
+  });
+}
+
 // Translate a single string from English to Hindi
 export async function translateText(text) {
   if (!text || typeof text !== 'string') return text;
@@ -32,7 +52,7 @@ export async function translateText(text) {
   }
 
   // Check localStorage cache
-  const cacheKey = `tr_hi_${trimmed.slice(0, 40)}_${trimmed.length}`;
+  const cacheKey = `tr_hi_v2_${trimmed.slice(0, 40)}_${trimmed.length}`;
   try {
     const cached = localStorage.getItem(cacheKey);
     if (cached) {
@@ -41,13 +61,19 @@ export async function translateText(text) {
     }
   } catch {}
 
+  const { masked, placeholders } = maskMath(trimmed);
+  if (!masked.replace(/\[\[\s*M\d+\s*\]\]/g, '').trim()) {
+    return trimmed;
+  }
+
   try {
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed)}&langpair=en|hi`;
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(masked)}&langpair=en|hi`;
     const res = await fetch(url);
     if (!res.ok) return trimmed;
     const data = await res.json();
-    const translated = data?.responseData?.translatedText;
-    if (translated && typeof translated === 'string' && !translated.startsWith('MYMEMORY WARNING')) {
+    const rawTranslated = data?.responseData?.translatedText;
+    if (rawTranslated && typeof rawTranslated === 'string' && !rawTranslated.startsWith('MYMEMORY WARNING')) {
+      const translated = unmaskMath(rawTranslated, placeholders).replace(/\s{2,}/g, ' ').trim();
       memoryCache.set(trimmed, translated);
       try { localStorage.setItem(cacheKey, translated); } catch {}
       return translated;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { api } from '../api';
+import MathText from './MathText';
 
 export default function AttemptReviewModal({ attemptId, onClose }) {
   const [data, setData] = useState(null);
@@ -80,8 +81,8 @@ export default function AttemptReviewModal({ attemptId, onClose }) {
                         : `Wrong (${q.marks_awarded})`}
                     </span>
                   </div>
-                  <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                    {idx + 1}. {q.question_text}
+                  <div style={{ fontWeight: 600, marginBottom: 6, fontFamily: "Georgia, 'Cambria', serif", lineHeight: 1.65 }}>
+                    {idx + 1}. <MathText text={q.question_text} />
                   </div>
                   <div style={{ fontSize: 13, color: '#334155' }}>
                     Selected: <strong>{q.selected_option || 'None'}</strong> · Correct:{' '}
@@ -89,7 +90,7 @@ export default function AttemptReviewModal({ attemptId, onClose }) {
                   </div>
                   {q.explanation && (
                     <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
-                      Explanation: {q.explanation}
+                      Explanation: <MathText text={q.explanation} />
                     </div>
                   )}
                 </div>

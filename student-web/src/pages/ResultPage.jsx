@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { api } from '../api'
 import { translateQuestionToHindi, isNonTranslatableSubject } from '../utils/translator'
+import MathText from '../components/MathText'
 
 function formatQText(text) {
   if (!text) return ''
@@ -182,8 +183,8 @@ export default function ResultPage({ attemptId, onBack }) {
                     </span>
                   </div>
 
-                  <div style={{fontWeight:600,marginBottom:14,lineHeight:1.6,fontSize:15,whiteSpace:'pre-wrap'}}>
-                    {formatQText(q.question_text || q.text || q.question)}
+                  <div className="book-review-q" style={{fontWeight:600,marginBottom:14,lineHeight:1.7,fontSize:16,whiteSpace:'pre-wrap'}}>
+                    <MathText text={formatQText(q.question_text || q.text || q.question)} />
                   </div>
 
                   <div style={{display:'flex',flexDirection:'column',gap:6}}>
@@ -211,33 +212,34 @@ export default function ResultPage({ attemptId, onBack }) {
                       return (
                         <div
                           key={opt.key}
+                          className="book-review-opt"
                           style={{
-                            padding: '9px 14px',
+                            padding: '10px 14px',
                             borderRadius: 8,
                             background: bg,
                             color,
                             border,
                             fontWeight: fw,
-                            fontSize: 14,
+                            fontSize: 14.5,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
                           }}
                         >
-                          <div>
-                            <span style={{marginRight:8,fontWeight:800}}>({opt.key})</span>
-                            {opt.text}
+                          <div style={{display:'flex',alignItems:'baseline',gap:8}}>
+                            <span style={{fontWeight:800}}>({opt.key})</span>
+                            <MathText text={opt.text} />
                           </div>
-                          {isThisCorrect && <span style={{fontWeight:800,fontSize:13}}>✓ Correct Answer</span>}
-                          {isThisSelected && !isThisCorrect && <span style={{fontWeight:800,fontSize:13}}>✗ Your Choice</span>}
+                          {isThisCorrect && <span style={{fontWeight:800,fontSize:13,flexShrink:0,marginLeft:8}}>✓ Correct Answer</span>}
+                          {isThisSelected && !isThisCorrect && <span style={{fontWeight:800,fontSize:13,flexShrink:0,marginLeft:8}}>✗ Your Choice</span>}
                         </div>
                       )
                     })}
                   </div>
 
                   {q.explanation && (
-                    <div style={{marginTop:12,padding:'10px 14px',background:'var(--primary-soft)',borderRadius:8,fontSize:13.5,color:'var(--primary-dark)',lineHeight:1.5}}>
-                      💡 <strong>Explanation:</strong> {q.explanation}
+                    <div className="book-review-expl" style={{marginTop:12,padding:'11px 14px',background:'var(--primary-soft)',borderRadius:8,fontSize:14,color:'var(--primary-dark)',lineHeight:1.65}}>
+                      💡 <strong>Explanation:</strong> <MathText text={q.explanation} />
                     </div>
                   )}
                 </div>

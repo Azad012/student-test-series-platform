@@ -1,8 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Plus, Trash2, Upload, BarChart2 } from 'lucide-react';
 import { api } from '../api';
 import BulkImportModal from './BulkImportModal';
 import AttemptReviewModal from './AttemptReviewModal';
+import MathText from './MathText';
+
+const MATH_SNIPPETS = [
+  { label: 'a/b', insert: '$\\frac{a}{b}$', title: 'Fraction' },
+  { label: '√x', insert: '$\\sqrt{x}$', title: 'Square Root' },
+  { label: 'x²', insert: '$x^2$', title: 'Square / Power' },
+  { label: 'xⁿ', insert: '$x^n$', title: 'Exponent' },
+  { label: '×', insert: ' × ', title: 'Multiply' },
+  { label: '÷', insert: ' ÷ ', title: 'Divide' },
+  { label: '±', insert: ' ± ', title: 'Plus-Minus' },
+  { label: '≤', insert: ' ≤ ', title: 'Less than or equal' },
+  { label: '≥', insert: ' ≥ ', title: 'Greater than or equal' },
+  { label: '≠', insert: ' ≠ ', title: 'Not equal' },
+  { label: 'π', insert: 'π', title: 'Pi' },
+  { label: 'θ', insert: 'θ', title: 'Theta' },
+  { label: '°', insert: '°', title: 'Degree' },
+  { label: '∠', insert: '∠', title: 'Angle' },
+  { label: '△', insert: '△', title: 'Triangle' },
+  { label: '→', insert: ' → ', title: 'Arrow' },
+];
 
 const emptyQuestion = {
   subject: 'General',
@@ -24,6 +44,25 @@ export default function TestQuestionsView({ test, course, onBack }) {
   const [reviewAttemptId, setReviewAttemptId] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const qInputRef = useRef(null);
+
+  function insertMathSnippet(snippet) {
+    const el = qInputRef.current;
+    const val = form.question_text || '';
+    if (!el) {
+      setForm({ ...form, question_text: val + snippet });
+      return;
+    }
+    const start = el.selectionStart ?? val.length;
+    const end = el.selectionEnd ?? val.length;
+    const next = val.slice(0, start) + snippet + val.slice(end);
+    setForm({ ...form, question_text: next });
+    setTimeout(() => {
+      el.focus();
+      const pos = start + snippet.length;
+      el.setSelectionRange(pos, pos);
+    }, 0);
+  }
 
   async function load() {
     setError('');
@@ -127,14 +166,40 @@ export default function TestQuestionsView({ test, course, onBack }) {
               </div>
             </div>
             <div className="field">
-              <label>Question Text</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                <label style={{ marginBottom: 0 }}>Question Text (supports math symbols &amp; LaTeX like $\frac&#123;3&#125;&#123;4&#125;$ or $\sqrt&#123;16&#125;$)</label>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8 }}>
+                {MATH_SNIPPETS.map((s) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    title={s.title}
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '3px 9px', fontSize: 12.5, fontFamily: 'Georgia, serif' }}
+                    onClick={() => insertMathSnippet(s.insert)}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
               <textarea
+                ref={qInputRef}
                 className="textarea"
-                style={{ minHeight: 70 }}
+                style={{ minHeight: 74 }}
                 value={form.question_text}
                 onChange={(e) => setForm({ ...form, question_text: e.target.value })}
+                placeholder="Example: Solve $\frac{3}{4} + \sqrt{16} \times x^2 = 0$"
                 required
               />
+              {form.question_text.trim() && (
+                <div style={{ marginTop: 8, padding: '10px 14px', background: '#FFFDF8', border: '1px solid #E5DFD3', borderLeft: '4px solid #4F46E5', borderRadius: 8, fontFamily: "Georgia, 'Cambria', serif", fontSize: 15.5, lineHeight: 1.7 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', fontFamily: 'sans-serif', marginBottom: 3 }}>
+                    📖 BOOK PREVIEW:
+                  </div>
+                  <MathText text={form.question_text} />
+                </div>
+              )}
             </div>
             <div className="row-2">
               <div className="field">
@@ -203,16 +268,18 @@ export default function TestQuestionsView({ test, course, onBack }) {
                     <Trash2 size={13} /> Delete
                   </button>
                 </div>
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>{q.question_text}</div>
-                <div className="row-2" style={{ fontSize: 13.5, color: '#334155' }}>
-                  <div>A) {q.option_a}</div>
-                  <div>B) {q.option_b}</div>
-                  <div>C) {q.option_c}</div>
-                  <div>D) {q.option_d}</div>
+                <div style={{ fontWeight: 600, marginBottom: 10, fontFamily: "Georgia, 'Cambria', serif", fontSize: 16, lineHeight: 1.7, background: '#FFFDF8', padding: '10px 12px', borderRadius: 8, border: '1px solid #E5DFD3' }}>
+                  <MathText text={q.question_text} />
+                </div>
+                <div className="row-2" style={{ fontSize: 13.5, color: '#334155', fontFamily: "Georgia, 'Cambria', serif" }}>
+                  <div>A) <MathText text={q.option_a} /></div>
+                  <div>B) <MathText text={q.option_b} /></div>
+                  <div>C) <MathText text={q.option_c} /></div>
+                  <div>D) <MathText text={q.option_d} /></div>
                 </div>
                 {q.explanation && (
-                  <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--muted)' }}>
-                    <strong>Explanation:</strong> {q.explanation}
+                  <div style={{ marginTop: 8, fontSize: 13, color: 'var(--muted)', fontFamily: "Georgia, 'Cambria', serif" }}>
+                    <strong>Explanation:</strong> <MathText text={q.explanation} />
                   </div>
                 )}
               </div>

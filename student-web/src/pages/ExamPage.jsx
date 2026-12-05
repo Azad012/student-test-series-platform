@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { api } from '../api'
 import { translateQuestionToHindi, isNonTranslatableSubject } from '../utils/translator'
+import MathText from '../components/MathText'
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(sec))
@@ -331,48 +332,55 @@ export default function ExamPage({ session, onSubmitted, onExit }) {
 
         {displayQ ? (
           <>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12,flexWrap:'wrap',gap:8}}>
-              <div style={{display:'flex',alignItems:'center',gap:10}}>
-                <span className="q-number" style={{marginBottom:0}}>Question {current + 1} of {total}</span>
-                {displayQ.subject && (
-                  <span className="badge" style={{background:'rgba(255,255,255,.12)',color:'#E2E8F0',fontSize:12}}>
-                    {displayQ.subject}
-                  </span>
-                )}
-                {qState.isMarkedForReview && (
-                  <span className="badge" style={{background:'rgba(124,58,237,.35)',color:'#DDD6FE',border:'1px solid #8B5CF6',fontSize:11.5}}>
-                    🟣 Marked for Review
-                  </span>
-                )}
-                {lang === 'hi' && translating && (
-                  <span className="badge" style={{background:'rgba(254,240,138,.2)',color:'#FDE047',fontSize:11}}>
-                    🔄 अनुवाद हो रहा है...
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="q-text" style={{whiteSpace:'pre-wrap'}}>
-              {formatQText(displayQ.question_text || displayQ.text || displayQ.question || 'Question content loading…')}
-            </div>
-
-            <div className="options-list">
-              {currentOptions.map(opt => {
-                const isSelected = qState.selectedOption === opt.key
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    className={`option-btn${isSelected ? ' selected' : ''}`}
-                    onClick={() => selectOption(displayQ.id, opt.key)}
-                  >
-                    <span style={{fontWeight:800,marginRight:12,color:isSelected ? '#C7D2FE' : '#94A3B8'}}>
-                      ({opt.key})
+            <div className="book-paper-card">
+              <div className="book-paper-head">
+                <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+                  <span className="book-q-num">Q.{current + 1}</span>
+                  <span className="book-q-total">of {total}</span>
+                  {displayQ.subject && (
+                    <span className="book-subject-tag">
+                      {displayQ.subject}
                     </span>
-                    <span>{opt.text}</span>
-                  </button>
-                )
-              })}
+                  )}
+                </div>
+                <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+                  {qState.isMarkedForReview && (
+                    <span className="badge" style={{background:'#F3E8FF',color:'#6D28D9',border:'1px solid #C4B5FD',fontSize:11.5}}>
+                      🟣 Marked for Review
+                    </span>
+                  )}
+                  {lang === 'hi' && translating && (
+                    <span className="badge" style={{background:'#FEF9C3',color:'#854D0E',fontSize:11}}>
+                      🔄 अनुवाद हो रहा है...
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="q-text book-q-text" style={{whiteSpace:'pre-wrap'}}>
+                <MathText text={formatQText(displayQ.question_text || displayQ.text || displayQ.question || 'Question content loading…')} />
+              </div>
+
+              <div className="options-list">
+                {currentOptions.map(opt => {
+                  const isSelected = qState.selectedOption === opt.key
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={`option-btn book-option-btn${isSelected ? ' selected' : ''}`}
+                      onClick={() => selectOption(displayQ.id, opt.key)}
+                    >
+                      <span className={`book-opt-key${isSelected ? ' selected' : ''}`}>
+                        {opt.key}
+                      </span>
+                      <span className="book-opt-body">
+                        <MathText text={opt.text} />
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             {/* Single Unified Action Bar (Previous | Clear | Mark for Review & Next | Save & Next) */}

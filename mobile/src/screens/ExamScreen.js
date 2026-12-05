@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   Modal,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { COLORS, formatDurationClock } from '../theme';
 import { mobileApi } from '../api';
 import { translateQuestionToHindi, isNonTranslatableSubject } from '../translator';
+import { formatMathUnicode } from '../mathFormat';
 
 function formatQText(text) {
   if (!text) return '';
@@ -350,45 +352,47 @@ export default function ExamScreen({ session, onSubmitted, onExit }) {
         </View>
       ) : null}
 
-      {/* Question Body */}
+      {/* Question Body (Textbook Paper Style) */}
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-        <View style={styles.qMetaRow}>
-          <Text style={styles.qNumber}>
-            Question {currentIndex + 1} of {total}
-          </Text>
-          {currentState.isMarkedForReview && (
-            <View style={styles.markedPill}>
-              <Text style={styles.markedText}>🟣 Marked for Review</Text>
-            </View>
-          )}
-          {lang === 'hi' && translating && (
-            <View style={styles.translatingPill}>
-              <Text style={styles.translatingText}>🔄 अनुवाद...</Text>
-            </View>
-          )}
-        </View>
-
-        <Text style={styles.questionText}>
-          {formatQText(currentQuestion.question_text || currentQuestion.text)}
-        </Text>
-
-        {optionsList.map((opt) => {
-          const selected = currentState.selectedOption === opt.key;
-          return (
-            <TouchableOpacity
-              key={opt.key}
-              style={[styles.optionCard, selected && styles.optionCardSelected]}
-              onPress={() => selectOption(opt.key)}
-            >
-              <View style={[styles.optionCircle, selected && styles.optionCircleSelected]}>
-                <Text style={[styles.optionKey, selected && { color: '#fff' }]}>{opt.key}</Text>
+        <View style={styles.bookPaperCard}>
+          <View style={styles.qMetaRow}>
+            <Text style={styles.qNumber}>
+              Q.{currentIndex + 1} <Text style={{ fontSize: 12, fontWeight: '600', color: COLORS.muted }}>of {total}</Text>
+            </Text>
+            {currentState.isMarkedForReview && (
+              <View style={styles.markedPill}>
+                <Text style={styles.markedText}>🟣 Marked for Review</Text>
               </View>
-              <Text style={[styles.optionText, selected && { fontWeight: '700', color: COLORS.navy }]}>
-                {opt.text}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+            )}
+            {lang === 'hi' && translating && (
+              <View style={styles.translatingPill}>
+                <Text style={styles.translatingText}>🔄 अनुवाद...</Text>
+              </View>
+            )}
+          </View>
+
+          <Text style={styles.questionText}>
+            {formatMathUnicode(formatQText(currentQuestion.question_text || currentQuestion.text))}
+          </Text>
+
+          {optionsList.map((opt) => {
+            const selected = currentState.selectedOption === opt.key;
+            return (
+              <TouchableOpacity
+                key={opt.key}
+                style={[styles.optionCard, selected && styles.optionCardSelected]}
+                onPress={() => selectOption(opt.key)}
+              >
+                <View style={[styles.optionCircle, selected && styles.optionCircleSelected]}>
+                  <Text style={[styles.optionKey, selected && { color: '#fff' }]}>{opt.key}</Text>
+                </View>
+                <Text style={[styles.optionText, selected && { fontWeight: '700', color: COLORS.navy }]}>
+                  {formatMathUnicode(opt.text)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </ScrollView>
 
       {/* Aligned Unified Action Bar */}
@@ -753,9 +757,31 @@ const styles = StyleSheet.create({
   secDropArrow: { color: '#94A3B8', fontSize: 12 },
   errorBanner: { backgroundColor: COLORS.dangerSoft, padding: 8, alignItems: 'center' },
   body: { flex: 1 },
-  bodyContent: { padding: 16, paddingBottom: 24 },
-  qMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  qNumber: { fontSize: 13, fontWeight: '700', color: COLORS.muted },
+  bodyContent: { padding: 14, paddingBottom: 24 },
+  bookPaperCard: {
+    backgroundColor: '#FFFDF8',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E5DFD3',
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.primary,
+    padding: 16,
+  },
+  qMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingBottom: 10,
+    marginBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  qNumber: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.navy,
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
   markedPill: {
     backgroundColor: '#EDE9FE',
     paddingHorizontal: 8,
@@ -772,18 +798,19 @@ const styles = StyleSheet.create({
   translatingText: { color: COLORS.warning, fontSize: 11, fontWeight: '600' },
   questionText: {
     fontSize: 16.5,
-    fontWeight: '700',
-    color: COLORS.text,
-    lineHeight: 24,
+    fontWeight: '600',
+    color: '#0F172A',
+    lineHeight: 26,
     marginBottom: 16,
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
   },
   optionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: COLORS.border,
-    borderRadius: 12,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
     padding: 12,
     marginBottom: 10,
   },
@@ -796,7 +823,8 @@ const styles = StyleSheet.create({
     height: 28,
     borderRadius: 14,
     borderWidth: 1.5,
-    borderColor: COLORS.border,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -806,7 +834,13 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
   },
   optionKey: { fontSize: 12.5, fontWeight: '700', color: COLORS.muted },
-  optionText: { flex: 1, fontSize: 14, color: COLORS.text, lineHeight: 20 },
+  optionText: {
+    flex: 1,
+    fontSize: 14.5,
+    color: '#1E293B',
+    lineHeight: 21,
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
   footer: {
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
