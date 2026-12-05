@@ -39,11 +39,20 @@ function unmaskMath(text, placeholders) {
   });
 }
 
+const MATH_WORDS_RE = /\b(?:sin|cos|tan|cot|sec|csc|cosec|log|ln|lim|adj|det|dx|dy|dz|dt)\b/gi;
+function isPureMathExpression(text) {
+  const withoutMathTokens = text
+    .replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$/g, '')
+    .replace(MATH_WORDS_RE, '')
+    .replace(/\b[A-Za-z]\b/g, '');
+  return !/[A-Za-z]{2,}/.test(withoutMathTokens);
+}
+
 // Translate a single string from English to Hindi using MyMemory API
 export async function translateText(text) {
   if (!text || typeof text !== 'string') return text;
   const trimmed = text.trim();
-  if (!trimmed || hasHindi(trimmed)) return trimmed;
+  if (!trimmed || hasHindi(trimmed) || isPureMathExpression(trimmed)) return trimmed;
 
   // Check in-memory cache
   if (memoryCache.has(trimmed)) {

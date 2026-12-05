@@ -40,11 +40,21 @@ function unmaskMath(text, placeholders) {
   });
 }
 
+// Detect purely mathematical expressions/options (no English prose words to translate)
+const MATH_WORDS_RE = /\b(?:sin|cos|tan|cot|sec|csc|cosec|log|ln|lim|adj|det|dx|dy|dz|dt)\b/gi;
+function isPureMathExpression(text) {
+  const withoutMathTokens = text
+    .replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$/g, '')
+    .replace(MATH_WORDS_RE, '')
+    .replace(/\b[A-Za-z]\b/g, '');
+  return !/[A-Za-z]{2,}/.test(withoutMathTokens);
+}
+
 // Translate a single string from English to Hindi
 export async function translateText(text) {
   if (!text || typeof text !== 'string') return text;
   const trimmed = text.trim();
-  if (!trimmed || hasHindi(trimmed)) return trimmed;
+  if (!trimmed || hasHindi(trimmed) || isPureMathExpression(trimmed)) return trimmed;
 
   // Check in-memory cache
   if (memoryCache.has(trimmed)) {
@@ -52,7 +62,7 @@ export async function translateText(text) {
   }
 
   // Check localStorage cache
-  const cacheKey = `tr_hi_v2_${trimmed.slice(0, 40)}_${trimmed.length}`;
+  const cacheKey = `tr_hi_v4_${trimmed.slice(0, 40)}_${trimmed.length}`;
   try {
     const cached = localStorage.getItem(cacheKey);
     if (cached) {
