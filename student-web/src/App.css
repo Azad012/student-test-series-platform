@@ -1658,10 +1658,9 @@ html {
 .book-opt-body {
   font-family: Georgia, 'Cambria', 'Times New Roman', 'Noto Sans Devanagari', sans-serif;
   font-size: 16px;
-  line-height: 1.7;
+  line-height: 1.9;
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
 }
 
 .book-review-q,
