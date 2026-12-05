@@ -63,7 +63,13 @@ export function formatMathUnicode(text) {
     return formatMatrixRows(body, '[', ']');
   });
 
-  // Format 2D array [[1, 2], [3, 4]] or semicolon [1 2; 3 4] / |1 2; 3 4|
+  // Format |[1, 2], [3, 4]| determinant, [[1, 2], [3, 4]] matrix, or semicolon [1 2; 3 4] / |1 2; 3 4|
+  s = s.replace(/\|((?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*)\|/g, (_, inner) => {
+    const rows = [...inner.matchAll(/\[([^\[\]]+)\]/g)]
+      .map((m) => m[1].split(',').map((c) => c.trim()).join(' & '))
+      .join(' \\\\ ');
+    return formatMatrixRows(rows, '|', '|');
+  });
   s = s.replace(/\[\s*(\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+)\s*\]/g, (_, inner) => {
     const rows = [...inner.matchAll(/\[([^\[\]]+)\]/g)]
       .map((m) => m[1].split(',').map((c) => c.trim()).join(' & '))

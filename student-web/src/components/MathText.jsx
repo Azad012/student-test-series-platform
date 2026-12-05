@@ -14,11 +14,44 @@ function renderKatex(tex, displayMode = false) {
   }
 }
 
+const SUP_MAP = {
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+  '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '⁺': '+', '⁻': '-', 'ⁿ': 'n', 'ⁱ': 'i', 'ˣ': 'x', 'ʸ': 'y', 'ᵀ': 'T',
+}
+
+const SUB_MAP = {
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
+  '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+  'ᵢ': 'i', 'ⱼ': 'j', 'ₖ': 'k',
+}
+
+function normalizeCellToTex(cell) {
+  let s = cell.trim().replace(/\u2212/g, '-')
+  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀ]+/g, (m) => `^{${[...m].map((c) => SUP_MAP[c] || c).join('')}}`)
+  s = s.replace(/[₀₁₂₃₄₅₆₇₈₉ᵢⱼₖ]+/g, (m) => `_{${[...m].map((c) => SUB_MAP[c] || c).join('')}}`)
+  s = s
+    .replace(/ω/g, '\\omega ')
+    .replace(/θ/g, '\\theta ')
+    .replace(/α/g, '\\alpha ')
+    .replace(/β/g, '\\beta ')
+    .replace(/γ/g, '\\gamma ')
+    .replace(/π/g, '\\pi ')
+    .replace(/λ/g, '\\lambda ')
+    .replace(/Δ/g, '\\Delta ')
+    .replace(/∞/g, '\\infty ')
+    .replace(/×/g, '\\times ')
+    .replace(/÷/g, '\\div ')
+    .replace(/±/g, '\\pm ')
+    .replace(/\b(sin|cos|tan|cot|sec|csc|log)\b/g, '\\$1 ')
+  return s.trim()
+}
+
 function rowCellsToTex(rowStr) {
   const trimmed = rowStr.trim()
   const cells = trimmed.includes(',')
-    ? trimmed.split(',').map((c) => c.trim())
-    : trimmed.split(/\s+/).filter(Boolean)
+    ? trimmed.split(',').map(normalizeCellToTex)
+    : trimmed.split(/\s+/).filter(Boolean).map(normalizeCellToTex)
   return cells.join(' & ')
 }
 
@@ -93,7 +126,7 @@ function renderPlainMathSegment(text, keyPrefix) {
     .replace(/(\d)\s*\*\s*(\d)/g, '$1 × $2')
 
   const tokenRe =
-    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√(\d+(?:\.\d+)?)|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|(?<![\d/])(?:\([^()]+\)|\d+)\/(?:\([^()]+\)|\d+)(?![/\dA-Za-z]))/g
+    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√(\d+(?:\.\d+)?)|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|(?<![\d/])(?:\([^()]+\)|\d+)\/(?:\([^()]+\)|\d+)(?![/\dA-Za-z]))/g
 
   const parts = []
   let lastIndex = 0
@@ -110,10 +143,14 @@ function renderPlainMathSegment(text, keyPrefix) {
 
     const raw = match[0]
     let tex = raw
-    let isBlockMatrix = false
 
     if (raw.startsWith('\\begin{')) {
       tex = raw
+    } else if (/^\|\s*\[/.test(raw)) {
+      // Determinant |[1, 2], [3, 4]| or |[1, ω, ω²], [ω, ω², 1], [ω², 1, ω]|
+      const rowMatches = [...raw.slice(1, -1).matchAll(/\[([^\[\]]+)\]/g)]
+      const texRows = rowMatches.map((rm) => rowCellsToTex(rm[1])).join(' \\\\ ')
+      tex = `\\begin{vmatrix} ${texRows} \\end{vmatrix}`
     } else if (/^\[\s*\[/.test(raw)) {
       // Nested 2D matrix [[1, 2], [3, 4]]
       const rowMatches = [...raw.slice(1, -1).matchAll(/\[([^\[\]]+)\]/g)]
@@ -154,12 +191,12 @@ function renderPlainMathSegment(text, keyPrefix) {
       tex = raw.replace(/\^(-[A-Za-z0-9]+)$/, '^{$1}')
     }
 
-    const html = renderKatex(tex, isBlockMatrix)
+    const html = renderKatex(tex, false)
     if (html) {
       parts.push(
         <span
           key={`${keyPrefix}-k-${match.index}`}
-          className={isBlockMatrix ? 'math-display' : 'math-inline'}
+          className="math-inline"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       )
