@@ -105,7 +105,6 @@ function renderPlainMathSegment(text, keyPrefix) {
 
     if (raw.startsWith('\\begin{')) {
       tex = raw
-      isBlockMatrix = raw.includes('\\\\')
     } else if (/^\[\s*\[/.test(raw)) {
       const rowMatches = [...raw.slice(1, -1).matchAll(/\[([^\[\]]+)\]/g)]
       const texRows = rowMatches.map((rm) => rowCellsToTex(rm[1])).join(' \\\\ ')

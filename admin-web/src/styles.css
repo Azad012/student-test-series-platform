@@ -341,10 +341,8 @@ th {
 }
 
 /* KaTeX Matrix & Determinant alignment safety */
-.math-text .katex,
-.math-text .katex * {
-  white-space: normal;
-  box-sizing: content-box;
+.math-text .katex {
+  white-space: nowrap;
 }
 
 .math-display {

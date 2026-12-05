@@ -1674,13 +1674,12 @@ html {
 
 /* KaTeX inline & block alignment inside book paper */
 .math-text {
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
-.math-text .katex,
-.math-text .katex * {
-  white-space: normal;
-  box-sizing: content-box;
+.math-text .katex {
+  white-space: nowrap;
 }
 
 .math-text .katex .mtable {
