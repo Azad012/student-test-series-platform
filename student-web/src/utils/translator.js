@@ -23,7 +23,7 @@ export function isNonTranslatableSubject(subject) {
 // Mask LaTeX / math formulas so MyMemory doesn't corrupt math commands
 function maskMath(text) {
   const placeholders = [];
-  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$\s*\\begin\{[a-zA-Z*]+\}[\s\S]+?\\end\{[a-zA-Z*]+\}\s*\$|\\begin\{[a-zA-Z*]+\}[\s\S]+?\\end\{[a-zA-Z*]+\}|\$(?!\s)(?:[^$\n]*?\S)?\$|\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\|)/g;
+  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$\s*\\begin\{[a-zA-Z*]+\}[\s\S]+?\\end\{[a-zA-Z*]+\}\s*\$|\\begin\{[a-zA-Z*]+\}[\s\S]+?\\end\{[a-zA-Z*]+\}|\$(?!\s)(?:[^$\n]*?\S)?\$|\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\blim\s*(?:_\{[^{}]+\}|_\([^()]+\)|\([^()]+\))|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\|)/g;
   const masked = text.replace(mathRe, (m) => {
     const idx = placeholders.length;
     placeholders.push(m);

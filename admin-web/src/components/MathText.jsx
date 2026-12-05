@@ -120,7 +120,7 @@ function renderPlainMathSegment(text, keyPrefix) {
     .replace(/(\d)\s*\*\s*(\d)/g, '$1 × $2')
 
   const tokenRe =
-    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|∫[₀₁₂₃₄₅₆₇₈₉₋]+(?:\^\([^()]+\)|\^[A-Za-z0-9√π]+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)?|∫|(?<![\d/A-Za-z])(?:\([^()]+\)|e\^\([^()]+\)|e[ˣ⁻ˣʸ]+|√\([^()]+\)|√\d+|[a-zA-Z][₀₁₂₃₄₅₆₇₈₉]+|\d*[πθωe]|x[²³ⁿ]?|\d+)\s*\/\s*(?:\([^()]+\)|√\([^()]+\)|√\d+|[a-zA-Z][₀₁₂₃₄₅₆₇₈₉]+|\d*[πθωe]|x[²³ⁿ]?|\d+)(?![/\dA-Za-z])|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√\d+(?:\.\d+)?|\bd[²³]?[xy]\/d[xy][²³]?|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|\^\([^()]+\)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|[A-Za-z0]\u20d7|[ijk]\u0302|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀᐟ]+|[₀₁₂₃₄₅₆₇₈₉₋ᵢⱼₖₑₙ]+)/g
+    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|\blim\s*(?:_\{[^{}]+\}|_\([^()]+\)|\([^()]+\))|∫[₀₁₂₃₄₅₆₇₈₉₋]+(?:\^\([^()]+\)|\^[A-Za-z0-9√π]+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)?|∫|(?<![\d/A-Za-z])(?:\([^()]+\)|e\^\([^()]+\)|e[ˣ⁻ˣʸ]+|√\([^()]+\)|√\d+|[a-zA-Z][₀₁₂₃₄₅₆₇₈₉]+|\d*[πθωe]|x[²³ⁿ]?|\d+)\s*\/\s*(?:\([^()]+\)|√\([^()]+\)|√\d+|[a-zA-Z][₀₁₂₃₄₅₆₇₈₉]+|\d*[πθωe]|x[²³ⁿ]?|\d+)(?![/\dA-Za-z])|\(\s*(?:sin|cos|tan|cot|sec|csc|log)\s+[^()/]+\s*\/\s*[^()]+\s*\)|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√\d+(?:\.\d+)?|\bd[²³]?[xy]\/d[xy][²³]?|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|\^\([^()]+\)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|[A-Za-z0]\u20d7|[ijk]\u0302|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀᐟ]+|[₀₁₂₃₄₅₆₇₈₉₋ᵢⱼₖₑₙ]+)/g
 
   const parts = []
   let lastIndex = 0
@@ -162,6 +162,16 @@ function renderPlainMathSegment(text, keyPrefix) {
         .map(rowCellsToTex)
         .join(' \\\\ ')
       tex = `\\begin{vmatrix} ${texRows} \\end{vmatrix}`
+    } else if (/^lim\b/i.test(raw)) {
+      const sub = raw.replace(/^lim\s*_?/i, '').replace(/^[\(\{]|[\)\}]$/g, '')
+      const subTex = normalizeCellToTex(sub).replace(/→|->/g, ' \\to ')
+      tex = `\\lim\\limits_{${subTex}}`
+    } else if (/^\(\s*(?:sin|cos|tan|cot|sec|csc|log)\s+/i.test(raw)) {
+      const inner = raw.slice(1, -1)
+      const slashIdx = inner.indexOf('/')
+      const num = normalizeCellToTex(inner.slice(0, slashIdx))
+      const den = normalizeCellToTex(inner.slice(slashIdx + 1))
+      tex = `\\frac{${num}}{${den}}`
     } else if (raw.startsWith('∫')) {
       const intM = raw.match(/^∫([₀₁₂₃₄₅₆₇₈₉₋]+)?(?:\^\(([^()]+)\)|\^([A-Za-z0-9√π]+)|([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+))?$/)
       const lower = intM?.[1] ? [...intM[1]].map((c) => SUB_MAP[c] || c).join('') : ''
