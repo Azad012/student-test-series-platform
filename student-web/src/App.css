@@ -1677,13 +1677,23 @@ html {
   word-break: break-word;
 }
 
+.math-text .katex,
+.math-text .katex * {
+  white-space: normal;
+  box-sizing: content-box;
+}
+
+.math-text .katex .mtable {
+  margin: 0 2px;
+}
+
 .math-inline .katex {
   font-size: 1.06em;
 }
 
 .math-display {
   display: block;
-  margin: 10px 0;
+  margin: 12px 0;
   overflow-x: auto;
   text-align: center;
 }

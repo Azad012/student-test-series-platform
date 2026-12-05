@@ -19,8 +19,30 @@ function toSub(str) {
   return [...str].map((ch) => SUBSCRIPTS[ch] || ch).join('');
 }
 
+function formatMatrixRows(body, leftBracket, rightBracket) {
+  const rows = body
+    .trim()
+    .split(/\\\\|\r?\n/)
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => r.split('&').map((c) => c.trim()));
+  if (rows.length === 0) return '';
+  const colWidths = [];
+  for (const row of rows) {
+    row.forEach((cell, idx) => {
+      colWidths[idx] = Math.max(colWidths[idx] || 1, cell.length);
+    });
+  }
+  const formatted = rows.map(
+    (row) =>
+      `${leftBracket} ${row.map((c, idx) => c.padStart(colWidths[idx], ' ')).join('   ')} ${rightBracket}`
+  );
+  return `\n${formatted.join('\n')}\n`;
+}
+
 /**
- * Formats LaTeX / plain-text math symbols into crisp Unicode textbook symbols for React Native.
+ * Formats LaTeX / plain-text math symbols (including Matrices & Determinants)
+ * into crisp Unicode textbook symbols for React Native.
  */
 export function formatMathUnicode(text) {
   if (!text) return '';
@@ -28,8 +50,34 @@ export function formatMathUnicode(text) {
 
   // Strip $...$, $$...$$, \(...\), \[...\]
   s = s.replace(/\$\$([\s\S]+?)\$\$/g, '$1')
+       .replace(/\$\s*(\\begin\{[a-zA-Z*]+\}[\s\S]+?\\end\{[a-zA-Z*]+\})\s*\$/g, '$1')
        .replace(/\$(?!\s)([^$\n]+?)\$/g, '$1')
        .replace(/\\\(|\\\)|\\\[|\\\]/g, '');
+
+  // Format LaTeX matrices & determinants into aligned textbook blocks
+  s = s.replace(/\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|Bmatrix|matrix)\}([\s\S]+?)\\end\{\1\}/g, (_, env, body) => {
+    if (env === 'vmatrix') return formatMatrixRows(body, '|', '|');
+    if (env === 'Vmatrix') return formatMatrixRows(body, '‖', '‖');
+    if (env === 'pmatrix') return formatMatrixRows(body, '(', ')');
+    if (env === 'Bmatrix') return formatMatrixRows(body, '{', '}');
+    return formatMatrixRows(body, '[', ']');
+  });
+
+  // Format 2D array [[1, 2], [3, 4]] or semicolon [1 2; 3 4] / |1 2; 3 4|
+  s = s.replace(/\[\s*(\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+)\s*\]/g, (_, inner) => {
+    const rows = [...inner.matchAll(/\[([^\[\]]+)\]/g)]
+      .map((m) => m[1].split(',').map((c) => c.trim()).join(' & '))
+      .join(' \\\\ ');
+    return formatMatrixRows(rows, '[', ']');
+  });
+  s = s.replace(/\[([^\[\];\n]+;[^\[\]\n]+)\]/g, (_, inner) => {
+    const rows = inner.split(';').map((r) => (r.includes(',') ? r.split(',').join(' & ') : r.trim().split(/\s+/).join(' & '))).join(' \\\\ ');
+    return formatMatrixRows(rows, '[', ']');
+  });
+  s = s.replace(/\|([^|;\n]+;[^|\n]+)\|/g, (_, inner) => {
+    const rows = inner.split(';').map((r) => (r.includes(',') ? r.split(',').join(' & ') : r.trim().split(/\s+/).join(' & '))).join(' \\\\ ');
+    return formatMatrixRows(rows, '|', '|');
+  });
 
   // Convert common LaTeX commands
   s = s.replace(/\\[d]?frac\{([^{}]+)\}\{([^{}]+)\}/g, '$1/$2')

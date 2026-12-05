@@ -14,6 +14,63 @@ function renderKatex(tex, displayMode = false) {
   }
 }
 
+function rowCellsToTex(rowStr) {
+  const trimmed = rowStr.trim()
+  const cells = trimmed.includes(',')
+    ? trimmed.split(',').map((c) => c.trim())
+    : trimmed.split(/\s+/).filter(Boolean)
+  return cells.join(' & ')
+}
+
+function preprocessAsciiMatrices(str) {
+  const lines = str.split('\n')
+  const out = []
+  let i = 0
+
+  while (i < lines.length) {
+    const detMatch = lines[i].match(/^[ \t]*\|([^|\n]+)\|[ \t]*$/)
+    if (detMatch) {
+      const group = [detMatch[1]]
+      let j = i + 1
+      while (j < lines.length) {
+        const nextDet = lines[j].match(/^[ \t]*\|([^|\n]+)\|[ \t]*$/)
+        if (!nextDet) break
+        group.push(nextDet[1])
+        j += 1
+      }
+      if (group.length >= 2) {
+        const texRows = group.map(rowCellsToTex).join(' \\\\ ')
+        out.push(`$$\\begin{vmatrix} ${texRows} \\end{vmatrix}$$`)
+        i = j
+        continue
+      }
+    }
+
+    const matMatch = lines[i].match(/^[ \t]*\[([^\[\]\n]+)\][ \t]*$/)
+    if (matMatch) {
+      const group = [matMatch[1]]
+      let j = i + 1
+      while (j < lines.length) {
+        const nextMat = lines[j].match(/^[ \t]*\[([^\[\]\n]+)\][ \t]*$/)
+        if (!nextMat) break
+        group.push(nextMat[1])
+        j += 1
+      }
+      if (group.length >= 2) {
+        const texRows = group.map(rowCellsToTex).join(' \\\\ ')
+        out.push(`$$\\begin{bmatrix} ${texRows} \\end{bmatrix}$$`)
+        i = j
+        continue
+      }
+    }
+
+    out.push(lines[i])
+    i += 1
+  }
+
+  return out.join('\n')
+}
+
 function renderPlainMathSegment(text, keyPrefix) {
   if (!text) return null
 
@@ -27,7 +84,7 @@ function renderPlainMathSegment(text, keyPrefix) {
     .replace(/(\d)\s*\*\s*(\d)/g, '$1 × $2')
 
   const tokenRe =
-    /(\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√(\d+(?:\.\d+)?)|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|(?<![\d/])(?:\([^()]+\)|\d+)\/(?:\([^()]+\)|\d+)(?![/\dA-Za-z]))/g
+    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√(\d+(?:\.\d+)?)|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|(?<![\d/])(?:\([^()]+\)|\d+)\/(?:\([^()]+\)|\d+)(?![/\dA-Za-z]))/g
 
   const parts = []
   let lastIndex = 0
@@ -44,13 +101,35 @@ function renderPlainMathSegment(text, keyPrefix) {
 
     const raw = match[0]
     let tex = raw
+    let isBlockMatrix = false
 
-    if (/^sqrt\(/i.test(raw)) {
-      tex = `\\sqrt{${match[2]}}`
-    } else if (raw.startsWith('√(')) {
+    if (raw.startsWith('\\begin{')) {
+      tex = raw
+      isBlockMatrix = raw.includes('\\\\')
+    } else if (/^\[\s*\[/.test(raw)) {
+      const rowMatches = [...raw.slice(1, -1).matchAll(/\[([^\[\]]+)\]/g)]
+      const texRows = rowMatches.map((rm) => rowCellsToTex(rm[1])).join(' \\\\ ')
+      tex = `\\begin{bmatrix} ${texRows} \\end{bmatrix}`
+    } else if (raw.startsWith('[') && raw.includes(';')) {
+      const texRows = raw
+        .slice(1, -1)
+        .split(';')
+        .map(rowCellsToTex)
+        .join(' \\\\ ')
+      tex = `\\begin{bmatrix} ${texRows} \\end{bmatrix}`
+    } else if (raw.startsWith('|') && raw.includes(';')) {
+      const texRows = raw
+        .slice(1, -1)
+        .split(';')
+        .map(rowCellsToTex)
+        .join(' \\\\ ')
+      tex = `\\begin{vmatrix} ${texRows} \\end{vmatrix}`
+    } else if (/^sqrt\(/i.test(raw)) {
       tex = `\\sqrt{${match[3]}}`
-    } else if (raw.startsWith('√')) {
+    } else if (raw.startsWith('√(')) {
       tex = `\\sqrt{${match[4]}}`
+    } else if (raw.startsWith('√')) {
+      tex = `\\sqrt{${match[5]}}`
     } else if (raw === '\\degree') {
       tex = '^\\circ'
     } else if (raw.includes('/') && !raw.startsWith('\\')) {
@@ -64,12 +143,12 @@ function renderPlainMathSegment(text, keyPrefix) {
       tex = raw.replace(/\^(-[A-Za-z0-9]+)$/, '^{$1}')
     }
 
-    const html = renderKatex(tex, false)
+    const html = renderKatex(tex, isBlockMatrix)
     if (html) {
       parts.push(
         <span
           key={`${keyPrefix}-k-${match.index}`}
-          className="math-inline"
+          className={isBlockMatrix ? 'math-display' : 'math-inline'}
           dangerouslySetInnerHTML={{ __html: html }}
         />
       )
@@ -93,9 +172,11 @@ function renderPlainMathSegment(text, keyPrefix) {
 
 export default function MathText({ text, className = '', style }) {
   if (text === undefined || text === null || text === '') return null
-  const str = String(text)
+  const str = preprocessAsciiMatrices(String(text))
 
-  const delimRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?!\s)(?:[^$\n]*?\S)?\$)/g
+  const delimRe =
+    /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$\s*\\begin\{[a-zA-Z*]+\}[\s\S]+?\\end\{[a-zA-Z*]+\}\s*\$|\$(?!\s)(?:[^$\n]*?\S)?\$)/g
+
   const nodes = []
   let lastIdx = 0
   let m
