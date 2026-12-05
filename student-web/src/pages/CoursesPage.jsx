@@ -135,30 +135,41 @@ export default function CoursesPage({ onStartExam, onReview }) {
             <div className="section-title">📋 Tests ({tests.length})</div>
             {tests.length === 0 && <p className="text-muted">No tests available in this course yet.</p>}
             <div className="tests-list">
-              {tests.map(t => (
-                <div key={t.id} className="test-row">
-                  <div>
-                    <div className="test-name">{t.title}</div>
-                    <div className="test-meta">⏱ {t.durationMinutes} min &nbsp;·&nbsp; {t.questionCount || 100} questions</div>
+              {tests.map(t => {
+                const mins = t.duration_minutes ?? t.durationMinutes ?? 0
+                const qCount = t.question_count ?? t.questionCount ?? 0
+                const latest = t.latest_attempt
+                const isInProgress = latest?.status === 'in_progress'
+                const reviewAttemptId = (latest && latest.status !== 'in_progress' ? latest.id : null) || t.lastAttemptId
+
+                return (
+                  <div key={t.id} className="test-row">
+                    <div>
+                      <div className="test-name">{t.title}</div>
+                      <div className="test-meta">
+                        ⏱ {mins} min &nbsp;·&nbsp; {qCount} {qCount === 1 ? 'question' : 'questions'}
+                        {t.marks_correct != null && ` · +${t.marks_correct} / -${t.negative_marks ?? 0}`}
+                      </div>
+                    </div>
+                    <div style={{display:'flex',gap:8,alignItems:'center'}}>
+                      {reviewAttemptId && (
+                        <button className="btn btn-outline btn-sm" onClick={() => onReview(reviewAttemptId)}>
+                          Review
+                        </button>
+                      )}
+                      {isEnrolled ? (
+                        <button className="btn btn-primary btn-sm" onClick={() => handleStart(t)} disabled={starting === t.id || qCount === 0}>
+                          {starting === t.id ? 'Starting…' : isInProgress ? 'Resume Test' : reviewAttemptId ? 'Retake Test' : 'Start Test'}
+                        </button>
+                      ) : (
+                        <span className="text-muted text-xs" style={{fontStyle:'italic'}}>
+                          {isSelfEnroll ? 'Enroll to take test' : 'Admin assigned only'}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div style={{display:'flex',gap:8,alignItems:'center'}}>
-                    {t.lastAttemptId && (
-                      <button className="btn btn-outline btn-sm" onClick={() => onReview(t.lastAttemptId)}>
-                        Review
-                      </button>
-                    )}
-                    {isEnrolled ? (
-                      <button className="btn btn-primary btn-sm" onClick={() => handleStart(t)} disabled={starting === t.id}>
-                        {starting === t.id ? 'Starting…' : t.lastAttemptId ? 'Retake Test' : 'Start Test'}
-                      </button>
-                    ) : (
-                      <span className="text-muted text-xs" style={{fontStyle:'italic'}}>
-                        {isSelfEnroll ? 'Enroll to take test' : 'Admin assigned only'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
