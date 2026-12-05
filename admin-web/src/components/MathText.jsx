@@ -17,19 +17,21 @@ function renderKatex(tex, displayMode = false) {
 const SUP_MAP = {
   '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
   '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
-  '⁺': '+', '⁻': '-', 'ⁿ': 'n', 'ⁱ': 'i', 'ˣ': 'x', 'ʸ': 'y', 'ᵀ': 'T',
+  '⁺': '+', '⁻': '-', 'ⁿ': 'n', 'ⁱ': 'i', 'ˣ': 'x', 'ʸ': 'y', 'ᵀ': 'T', 'ᐟ': '/',
 }
 
 const SUB_MAP = {
   '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
   '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
-  'ᵢ': 'i', 'ⱼ': 'j', 'ₖ': 'k',
+  '₋': '-', 'ᵢ': 'i', 'ⱼ': 'j', 'ₖ': 'k', 'ₑ': 'e', 'ₙ': 'n',
 }
 
 function normalizeCellToTex(cell) {
   let s = cell.trim().replace(/\u2212/g, '-')
-  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀ]+/g, (m) => `^{${[...m].map((c) => SUP_MAP[c] || c).join('')}}`)
-  s = s.replace(/[₀₁₂₃₄₅₆₇₈₉ᵢⱼₖ]+/g, (m) => `_{${[...m].map((c) => SUB_MAP[c] || c).join('')}}`)
+  s = s.replace(/√\(([^()]+)\)/g, '\\sqrt{$1}').replace(/√(\d+(?:\.\d+)?)/g, '\\sqrt{$1}')
+  s = s.replace(/([A-Za-z0])\u20d7/g, '\\vec{$1}').replace(/([ijk])\u0302/g, '\\hat{$1}')
+  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀᐟ]+/g, (m) => `^{${[...m].map((c) => SUP_MAP[c] || c).join('')}}`)
+  s = s.replace(/[₀₁₂₃₄₅₆₇₈₉₋ᵢⱼₖₑₙ]+/g, (m) => `_{${[...m].map((c) => SUB_MAP[c] || c).join('')}}`)
   s = s
     .replace(/ω/g, '\\omega ')
     .replace(/θ/g, '\\theta ')
@@ -43,6 +45,7 @@ function normalizeCellToTex(cell) {
     .replace(/×/g, '\\times ')
     .replace(/÷/g, '\\div ')
     .replace(/±/g, '\\pm ')
+    .replace(/·/g, '\\cdot ')
     .replace(/\b(sin|cos|tan|cot|sec|csc|log)\b/g, '\\$1 ')
   return s.trim()
 }
@@ -117,7 +120,7 @@ function renderPlainMathSegment(text, keyPrefix) {
     .replace(/(\d)\s*\*\s*(\d)/g, '$1 × $2')
 
   const tokenRe =
-    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√(\d+(?:\.\d+)?)|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|(?<![\d/])(?:\([^()]+\)|\d+)\/(?:\([^()]+\)|\d+)(?![/\dA-Za-z]))/g
+    /(\\begin\{(bmatrix|pmatrix|vmatrix|Vmatrix|matrix|smallmatrix|Bmatrix|array|cases)\}[\s\S]+?\\end\{\2\}|\|(?:\s*\[[^\[\]]+\]\s*,)+\s*\[[^\[\]]+\]\s*\||\[\s*\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+\s*\]|\[[^\[\];\n]+;[^\[\]\n]+\]|\|[^|;\n]+;[^|\n]+\||\\[d]?frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}|\\(?:times|div|pm|leq|geq|neq|approx|pi|theta|alpha|beta|gamma|delta|Delta|sigma|omega|infty|degree|circ|angle|triangle|cdot|therefore|because|sum|int)\b|∫[₀₁₂₃₄₅₆₇₈₉₋]+(?:\^\([^()]+\)|\^[A-Za-z0-9√π]+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)?|∫|\b[Ss][Qq][Rr][Tt]\(([^()]+)\)|√\(([^()]+)\)|√\d+(?:\.\d+)?|\bd[²³]?[xy]\/d[xy][²³]?|(?:\([^()]+\)|[A-Za-z0-9]+)\^(?:\([^()]+\)|\{[^{}]+\}|-?[A-Za-z0-9]+)|\^\([^()]+\)|[A-Za-z0-9]+_(?:\{[^{}]+\}|[A-Za-z0-9]+)|[A-Za-z0]\u20d7|[ijk]\u0302|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀᐟ]+|[₀₁₂₃₄₅₆₇₈₉₋ᵢⱼₖₑₙ]+|(?<![\d/A-Za-z])(?:\([^()]+\)|√\d+|\d*[πθωe]|\d+)\/(?:\([^()]+\)|√\d+|\d*[πθωe]|\d+)(?![/\dA-Za-z]))/g
 
   const parts = []
   let lastIndex = 0
@@ -159,21 +162,40 @@ function renderPlainMathSegment(text, keyPrefix) {
         .map(rowCellsToTex)
         .join(' \\\\ ')
       tex = `\\begin{vmatrix} ${texRows} \\end{vmatrix}`
+    } else if (raw.startsWith('∫')) {
+      const intM = raw.match(/^∫([₀₁₂₃₄₅₆₇₈₉₋]+)?(?:\^\(([^()]+)\)|\^([A-Za-z0-9√π]+)|([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+))?$/)
+      const lower = intM?.[1] ? [...intM[1]].map((c) => SUB_MAP[c] || c).join('') : ''
+      const upperRaw = intM?.[2] || intM?.[3] || (intM?.[4] ? [...intM[4]].map((c) => SUP_MAP[c] || c).join('') : '')
+      const upper = upperRaw ? normalizeCellToTex(upperRaw) : ''
+      tex = `\\int${lower ? `_{${lower}}` : ''}${upper ? `^{${upper}}` : ''}`
     } else if (/^sqrt\(/i.test(raw)) {
-      tex = `\\sqrt{${match[3]}}`
+      tex = `\\sqrt{${normalizeCellToTex(match[3])}}`
     } else if (raw.startsWith('√(')) {
-      tex = `\\sqrt{${match[4]}}`
+      tex = `\\sqrt{${normalizeCellToTex(match[4])}}`
     } else if (raw.startsWith('√')) {
-      tex = `\\sqrt{${match[5]}}`
+      tex = `\\sqrt{${raw.slice(1)}}`
+    } else if (/^d[²³]?[xy]\/d[xy][²³]?$/.test(raw)) {
+      const [num, den] = raw.split('/')
+      tex = `\\frac{${normalizeCellToTex(num)}}{${normalizeCellToTex(den)}}`
+    } else if (/^\^\([^()]+\)$/.test(raw)) {
+      tex = `^{${normalizeCellToTex(raw.slice(2, -1))}}`
+    } else if (/^[A-Za-z0]\u20d7$/.test(raw)) {
+      tex = `\\vec{${raw[0]}}`
+    } else if (/^[ijk]\u0302$/.test(raw)) {
+      tex = `\\hat{${raw[0]}}`
+    } else if (/^[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱˣʸᵀᐟ]+$/.test(raw)) {
+      tex = `^{${[...raw].map((c) => SUP_MAP[c] || c).join('')}}`
+    } else if (/^[₀₁₂₃₄₅₆₇₈₉₋ᵢⱼₖₑₙ]+$/.test(raw)) {
+      tex = `_{${[...raw].map((c) => SUB_MAP[c] || c).join('')}}`
     } else if (raw === '\\degree') {
       tex = '^\\circ'
     } else if (raw.includes('/') && !raw.startsWith('\\')) {
       const slashIdx = raw.indexOf('/')
-      const num = raw.slice(0, slashIdx).replace(/^\((.*)\)$/, '$1')
-      const den = raw.slice(slashIdx + 1).replace(/^\((.*)\)$/, '$1')
+      const num = normalizeCellToTex(raw.slice(0, slashIdx).replace(/^\((.*)\)$/, '$1'))
+      const den = normalizeCellToTex(raw.slice(slashIdx + 1).replace(/^\((.*)\)$/, '$1'))
       tex = `\\frac{${num}}{${den}}`
     } else if (raw.includes('^(')) {
-      tex = raw.replace(/\^\(([^()]+)\)/g, '^{$1}')
+      tex = raw.replace(/\^\(([^()]+)\)/g, (_, inner) => `^{${normalizeCellToTex(inner)}}`)
     } else if (/\^-[A-Za-z0-9]+$/.test(raw)) {
       tex = raw.replace(/\^(-[A-Za-z0-9]+)$/, '^{$1}')
     }
